@@ -1,0 +1,104 @@
+// Package extracttest runs golden tests: each fixture is compared with the
+// JSON Lines file of the same base name next to it.
+package extracttest
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cedar10bits/zazat/internal/definition"
+)
+
+type golden struct {
+	Kind          string  `json:"kind"`
+	Subkind       string  `json:"subkind"`
+	Name          string  `json:"name"`
+	Container     *string `json:"container"`
+	QualifiedName string  `json:"qualified_name"`
+	Signature     string  `json:"signature"`
+	DeclaredType  string  `json:"declared_type,omitempty"`
+	Exported      bool    `json:"exported"`
+	Language      string  `json:"language"`
+	Path          string  `json:"path"`
+	StartLine     int     `json:"start_line"`
+	EndLine       int     `json:"end_line"`
+}
+
+func Serialize(t *testing.T, defs []definition.Definition) string {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for _, d := range defs {
+		g := golden{
+			Kind: string(d.Kind), Subkind: d.Subkind, Name: d.Name,
+			QualifiedName: d.QualifiedName(), Signature: d.Signature,
+			DeclaredType: d.DeclaredType, Exported: d.Exported,
+			Language: d.Language, Path: d.Path,
+			StartLine: d.StartLine, EndLine: d.EndLine,
+		}
+		if d.Container != "" {
+			c := d.Container
+			g.Container = &c
+		}
+		if err := enc.Encode(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return buf.String()
+}
+
+// Run extracts every file matching pattern with the extractor chosen for its
+// path and compares the result with the fixture's .jsonl.
+func Run(t *testing.T, pattern string, extractor func(path string) definition.Extractor) {
+	t.Helper()
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no fixtures for %s: %v", pattern, err)
+	}
+	for _, f := range files {
+		name := filepath.Base(f)
+		t.Run(name, func(t *testing.T) {
+			src, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile(strings.TrimSuffix(f, filepath.Ext(f)) + ".jsonl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defs, err := extractor(f).Extract(name, src)
+			if err != nil {
+				t.Fatalf("Extract: %v", err)
+			}
+			Compare(t, Serialize(t, defs), string(want))
+		})
+	}
+}
+
+// Compare reports the first differing lines of two JSON Lines texts.
+func Compare(t *testing.T, got, want string) {
+	t.Helper()
+	if got == want {
+		return
+	}
+	gl, wl := strings.Split(got, "\n"), strings.Split(want, "\n")
+	shown := 0
+	for i := 0; (i < len(gl) || i < len(wl)) && shown < 5; i++ {
+		var g, w string
+		if i < len(gl) {
+			g = gl[i]
+		}
+		if i < len(wl) {
+			w = wl[i]
+		}
+		if g != w {
+			shown++
+			t.Errorf("line %d\n got: %s\nwant: %s", i+1, g, w)
+		}
+	}
+}
