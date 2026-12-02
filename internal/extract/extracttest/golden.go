@@ -34,6 +34,9 @@ func Serialize(t *testing.T, defs []definition.Definition) string {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	for _, d := range defs {
+		if strings.ContainsAny(d.Signature, "\r\n") || strings.ContainsAny(d.DeclaredType, "\r\n") {
+			t.Errorf("multiline signature or declared type: %s", d.Name)
+		}
 		g := golden{
 			Kind: string(d.Kind), Subkind: d.Subkind, Name: d.Name,
 			QualifiedName: d.QualifiedName(), Signature: d.Signature,
