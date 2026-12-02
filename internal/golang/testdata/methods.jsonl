@@ -1,0 +1,11 @@
+{"kind":"type","subkind":"struct","name":"T","container":null,"qualified_name":"T","signature":"type T[K comparable, V any] struct","exported":true,"language":"go","path":"methods.go","start_line":3,"end_line":3}
+{"kind":"type","subkind":"struct","name":"S","container":null,"qualified_name":"S","signature":"type S struct","exported":true,"language":"go","path":"methods.go","start_line":5,"end_line":5}
+{"kind":"method","subkind":"method","name":"Get","container":"T","qualified_name":"T.Get","signature":"func (t *T[K, V]) Get(k K) V","exported":true,"language":"go","path":"methods.go","start_line":7,"end_line":11}
+{"kind":"method","subkind":"method","name":"Pure","container":"T","qualified_name":"T.Pure","signature":"func (T[K, V]) Pure()","exported":true,"language":"go","path":"methods.go","start_line":13,"end_line":13}
+{"kind":"method","subkind":"method","name":"value","container":"S","qualified_name":"S.value","signature":"func (s S) value() int","exported":false,"language":"go","path":"methods.go","start_line":15,"end_line":15}
+{"kind":"method","subkind":"method","name":"Ptr","container":"S","qualified_name":"S.Ptr","signature":"func (s *S) Ptr()","exported":true,"language":"go","path":"methods.go","start_line":17,"end_line":17}
+{"kind":"method","subkind":"method","name":"Paren","container":"S","qualified_name":"S.Paren","signature":"func (s (S)) Paren()","exported":true,"language":"go","path":"methods.go","start_line":19,"end_line":19}
+{"kind":"method","subkind":"method","name":"ParenPtr","container":"S","qualified_name":"S.ParenPtr","signature":"func (s *(S)) ParenPtr()","exported":true,"language":"go","path":"methods.go","start_line":21,"end_line":21}
+{"kind":"method","subkind":"method","name":"Anon","container":"S","qualified_name":"S.Anon","signature":"func (*S) Anon()","exported":true,"language":"go","path":"methods.go","start_line":23,"end_line":23}
+{"kind":"method","subkind":"method","name":"Many","container":"S","qualified_name":"S.Many","signature":"func (s *S) Many(a int, b ...string) error","exported":true,"language":"go","path":"methods.go","start_line":25,"end_line":30}
+{"kind":"method","subkind":"method","name":"Unknown","container":"pkgT","qualified_name":"pkgT.Unknown","signature":"func (pkgT) Unknown()","exported":true,"language":"go","path":"methods.go","start_line":32,"end_line":32}
