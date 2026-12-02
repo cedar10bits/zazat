@@ -78,10 +78,7 @@ func TestOutputFormatAndOrder(t *testing.T) {
 		"a/b.go:3-3  function  B",
 		"a/z.go:2-2  function  Z",
 		"user.go:3-6  type  User",
-		"user.go:4-4  field  User.Name",
-		"user.go:5-5  field  User.age",
 		"user.go:8-8  type  Admin",
-		"user.go:8-8  field  Admin.User",
 		"user.go:10-10  function  NewUser",
 		"user.go:12-12  method  User.Rename",
 		"user.go:14-14  method  User.id",
@@ -115,7 +112,7 @@ func TestFilters(t *testing.T) {
 		{"name substring", []string{"--name", "ame$", "-k", "method"}, []string{"user.go:12-12  method  User.Rename", "user.go:16-16  method  Admin.Rename"}},
 		{"name case sensitive", []string{"--name", "^user"}, nil},
 		{"name ignore case", []string{"--name", "^user", "-i", "-k", "type"}, []string{"user.go:3-6  type  User"}},
-		{"qualified", []string{"-Q", `^Admin\.`}, []string{"user.go:8-8  field  Admin.User", "user.go:16-16  method  Admin.Rename"}},
+		{"qualified", []string{"-Q", `^Admin\.`}, []string{"user.go:16-16  method  Admin.Rename"}},
 		{"qualified ignore case", []string{"-Q", `^admin\.r`, "-i"}, []string{"user.go:16-16  method  Admin.Rename"}},
 		{"in exact", []string{"--in", "User"}, []string{"user.go:4-4  field  User.Name", "user.go:5-5  field  User.age", "user.go:12-12  method  User.Rename", "user.go:14-14  method  User.id"}},
 		{"in is case sensitive even with -i", []string{"--in", "user", "-i"}, nil},
@@ -150,6 +147,55 @@ func TestKindValidation(t *testing.T) {
 	}
 }
 
+func TestFieldSelectionAcrossLanguages(t *testing.T) {
+	for _, fixture := range []struct {
+		name, source string
+		fields       []string
+	}{
+		{"user.go", "package p\ntype User struct { Name string }\nfunc (User) Rename() {}\n", []string{"User.Name"}},
+		{"user.py", "class User:\n    name = ''\n    def Rename(self): pass\n", []string{"User.name"}},
+		{"user.ts", "class User {\n  name: string;\n  constructor(public id: number) {}\n  Rename() {}\n}\ninterface Info { title: string; }\n", []string{"User.name", "User.id", "Info.title"}},
+		{"user.js", "class User {\n  name;\n  Rename() {}\n}\n", []string{"User.name"}},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			root := project(t, map[string]string{fixture.name: fixture.source})
+			for _, tc := range []struct {
+				name       string
+				args       []string
+				wantFields bool
+				wantType   bool
+				wantMethod bool
+				inUser     bool
+			}{
+				{"default", nil, false, true, true, false},
+				{"field", []string{"-k", "field"}, true, false, false, false},
+				{"type and field", []string{"-k", "type,field"}, true, true, false, false},
+				{"in", []string{"--in", "User"}, true, false, true, true},
+				{"in method", []string{"--in", "User", "-k", "method"}, false, false, true, true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					out, stderr, code := run(t, root, tc.args...)
+					if code != 0 || stderr != "" {
+						t.Fatalf("code=%d stderr=%q", code, stderr)
+					}
+					for _, field := range fixture.fields {
+						want := tc.wantFields && (!tc.inUser || strings.HasPrefix(field, "User."))
+						if got := strings.Contains(out, "  field  "+field+"\n"); got != want {
+							t.Errorf("field %s: got %t, want %t; output: %s", field, got, want, out)
+						}
+					}
+					if got := strings.Contains(out, "  type  User\n"); got != tc.wantType {
+						t.Errorf("type: got %t, want %t; output: %s", got, tc.wantType, out)
+					}
+					if got := strings.Contains(out, "  method  User.Rename\n"); got != tc.wantMethod {
+						t.Errorf("method: got %t, want %t; output: %s", got, tc.wantMethod, out)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestInvalidRegexp(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
 	for _, args := range [][]string{{"--name", "("}, {"-Q", "[a"}} {
@@ -174,7 +220,7 @@ func TestLimit(t *testing.T) {
 	}
 	expectLines(t, stdout, "a.go:2-2  function  F0", "a.go:3-3  function  F1")
 	if want := "showing 2 of 5 definitions (3 omitted)"; !strings.Contains(stderr, want) ||
-		!strings.Contains(stderr, "PATH") || !strings.Contains(stderr, "--kind") || !strings.Contains(stderr, "--name") ||
+		!strings.Contains(stderr, "PATH") || !strings.Contains(stderr, "--kind") || !strings.Contains(stderr, "--name") || !strings.Contains(stderr, "-k field") ||
 		strings.Count(stderr, "\n") != 1 {
 		t.Errorf("notice = %q", stderr)
 	}
@@ -186,6 +232,25 @@ func TestLimit(t *testing.T) {
 	stdout, stderr, _ = run(t, root, "--limit", "5")
 	if len(lines(stdout)) != 5 || stderr != "" {
 		t.Errorf("limit == count: %d lines, stderr=%q", len(lines(stdout)), stderr)
+	}
+}
+
+func TestLimitNoticeWithFilters(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\ntype User struct { Name string; Age int }\nfunc (User) A() {}\nfunc (User) B() {}\n"})
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"kind", []string{"-k", "field"}},
+		{"in", []string{"--in", "User"}},
+		{"both", []string{"--in", "User", "-k", "method"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stderr, code := run(t, root, append(tc.args, "--limit", "1")...)
+			if code != 0 || !strings.HasSuffix(stderr, "; narrow with PATH, --kind or --name\n") || strings.Count(stderr, "\n") != 1 {
+				t.Errorf("code=%d notice=%q", code, stderr)
+			}
+		})
 	}
 }
 
@@ -483,7 +548,7 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--kind", "--name", "-Q, --qualified", "--in", "-s, --signature", "-i, --ignore-case", "--exported", "--lang", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "-s, --signature", "-i, --ignore-case", "--exported", "--lang", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}

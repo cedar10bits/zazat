@@ -118,6 +118,9 @@ func (o *options) match(d definition.Definition) bool {
 	if len(o.kinds) > 0 && !o.kinds[d.Kind] {
 		return false
 	}
+	if len(o.kinds) == 0 && o.in == "" && d.Kind == definition.Field {
+		return false
+	}
 	if o.exported && !d.Exported {
 		return false
 	}
@@ -144,9 +147,10 @@ recursively and follow .gitignore. Output is one definition per line:
 
 Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
+                         fields are hidden by default; use -k field
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
-      --in TYPE          exact container type, e.g. User or Outer.Inner
+      --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
   -s, --signature        append the signature to each line
   -i, --ignore-case      make --name and -Q case-insensitive
       --exported         only exported definitions
@@ -170,7 +174,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	kinds := fs.StringSliceP("kind", "k", nil, "filter by kind, comma-separated: "+definition.KindNames())
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
-	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner")
+	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
 	sig := fs.BoolP("signature", "s", false, "append the signature to each line")
 	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name and -Q case-insensitive")
 	exported := fs.Bool("exported", false, "only exported definitions")
@@ -280,7 +284,11 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	}
 
 	if total > len(defs) {
-		fmt.Fprintf(stderr, "zazat: showing %d of %d definitions (%d omitted); narrow with PATH, --kind or --name\n", len(defs), total, total-len(defs))
+		notice := "zazat: showing %d of %d definitions (%d omitted); narrow with PATH, --kind or --name"
+		if !fs.Changed("kind") && !fs.Changed("in") {
+			notice += " (fields need -k field)"
+		}
+		fmt.Fprintf(stderr, notice+"\n", len(defs), total, total-len(defs))
 	}
 	if n := len(res.syntax); n > 0 {
 		sort.Strings(res.syntax)
