@@ -5,7 +5,6 @@ package walk
 import (
 	"bufio"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,16 +13,13 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
 
-// ArgError describes a PATH argument that cannot be processed.
+// ArgError describes a PATH argument that cannot be processed. Arg is its
+// cleaned absolute path.
 type ArgError struct {
 	Arg     string
 	Missing bool
 	Err     error
 }
-
-func (e *ArgError) Error() string { return fmt.Sprintf("%s: %v", e.Arg, e.Err) }
-
-func (e *ArgError) Unwrap() error { return e.Err }
 
 type root struct {
 	abs   string
@@ -36,6 +32,7 @@ type Plan struct {
 }
 
 // Prepare validates every PATH (defaulting to ".") before any file is read.
+// cwd must be an absolute path.
 // supported reports whether a file has a handled extension; it applies to
 // explicitly named files only, since traversal skips other files silently.
 func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan, []*ArgError) {
@@ -53,11 +50,11 @@ func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan
 		abs = filepath.Clean(abs)
 		info, err := os.Stat(abs)
 		if err != nil {
-			errs = append(errs, &ArgError{Arg: arg, Missing: errors.Is(err, fs.ErrNotExist), Err: unwrapPathError(err)})
+			errs = append(errs, &ArgError{Arg: abs, Missing: errors.Is(err, fs.ErrNotExist), Err: unwrapPathError(err)})
 			continue
 		}
 		if !info.IsDir() && !supported(abs) {
-			errs = append(errs, &ArgError{Arg: arg, Err: errors.New("unsupported file type")})
+			errs = append(errs, &ArgError{Arg: abs, Err: errors.New("unsupported file type")})
 			continue
 		}
 		if seen[abs] {

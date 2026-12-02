@@ -196,17 +196,17 @@ func TestDuplicateArguments(t *testing.T) {
 
 func TestArgumentErrors(t *testing.T) {
 	root := repo(t, map[string]string{"a.go": "", "notes.txt": ""})
-	_, errs := Prepare(root, []string{"a.go", "missing", "notes.txt", "gone.go"}, goOnly)
+	_, errs := Prepare(root, []string{"a.go", "sub/../missing", "notes.txt", filepath.Join(root, "gone.go")}, goOnly)
 	if len(errs) != 3 {
 		t.Fatalf("errs = %v", errs)
 	}
-	if !errs[0].Missing || errs[0].Arg != "missing" {
+	if !errs[0].Missing || errs[0].Arg != filepath.Join(root, "missing") || !errors.Is(errs[0].Err, os.ErrNotExist) {
 		t.Errorf("errs[0] = %+v", errs[0])
 	}
-	if errs[1].Missing || errs[1].Arg != "notes.txt" || !strings.Contains(errs[1].Error(), "unsupported") {
+	if errs[1].Missing || errs[1].Arg != filepath.Join(root, "notes.txt") || errs[1].Err.Error() != "unsupported file type" {
 		t.Errorf("errs[1] = %+v", errs[1])
 	}
-	if !errs[2].Missing {
+	if !errs[2].Missing || errs[2].Arg != filepath.Join(root, "gone.go") {
 		t.Errorf("errs[2] = %+v", errs[2])
 	}
 }

@@ -1,0 +1,682 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func project(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func run(t *testing.T, cwd string, args ...string) (string, string, int) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run(args, cwd, &stdout, &stderr)
+	return stdout.String(), stderr.String(), code
+}
+
+func lines(s string) []string {
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+func expectLines(t *testing.T, got string, want ...string) {
+	t.Helper()
+	if g, w := strings.Join(lines(got), "\n"), strings.Join(want, "\n"); g != w {
+		t.Errorf("stdout:\n%s\nwant:\n%s", g, w)
+	}
+}
+
+const userSrc = `package user
+
+type User struct {
+	Name string
+	age  int
+}
+
+type Admin struct{ User }
+
+func NewUser() *User { return nil }
+
+func (u *User) Rename(n string) error { return nil }
+
+func (u User) id() int { return 0 }
+
+func (a *Admin) Rename(n string) error { return nil }
+
+const MaxUsers = 10
+
+var registry map[string]User
+`
+
+func TestOutputFormatAndOrder(t *testing.T) {
+	root := project(t, map[string]string{"user.go": userSrc, "a/z.go": "package a\nfunc Z() {}\n", "a/b.go": "package a\n\nfunc B() {}\n"})
+	stdout, stderr, code := run(t, root, ".")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, stdout,
+		"a/b.go:3-3  function  B",
+		"a/z.go:2-2  function  Z",
+		"user.go:3-6  type  User",
+		"user.go:4-4  field  User.Name",
+		"user.go:5-5  field  User.age",
+		"user.go:8-8  type  Admin",
+		"user.go:8-8  field  Admin.User",
+		"user.go:10-10  function  NewUser",
+		"user.go:12-12  method  User.Rename",
+		"user.go:14-14  method  User.id",
+		"user.go:16-16  method  Admin.Rename",
+		"user.go:18-18  constant  MaxUsers",
+		"user.go:20-20  variable  registry",
+	)
+}
+
+func TestSignatureFlag(t *testing.T) {
+	root := project(t, map[string]string{"user.go": userSrc})
+	stdout, _, code := run(t, root, "-s", "--in", "User", "-k", "method")
+	if code != 0 {
+		t.Fatal(code)
+	}
+	expectLines(t, stdout,
+		"user.go:12-12  method  User.Rename  func (u *User) Rename(n string) error",
+		"user.go:14-14  method  User.id  func (u User) id() int",
+	)
+}
+
+func TestFilters(t *testing.T) {
+	root := project(t, map[string]string{"user.go": userSrc})
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"kind repeated", []string{"-k", "constant", "-k", "variable"}, []string{"user.go:18-18  constant  MaxUsers", "user.go:20-20  variable  registry"}},
+		{"kind comma", []string{"--kind", "constant,variable"}, []string{"user.go:18-18  constant  MaxUsers", "user.go:20-20  variable  registry"}},
+		{"name substring", []string{"--name", "ame$", "-k", "method"}, []string{"user.go:12-12  method  User.Rename", "user.go:16-16  method  Admin.Rename"}},
+		{"name case sensitive", []string{"--name", "^user"}, nil},
+		{"name ignore case", []string{"--name", "^user", "-i", "-k", "type"}, []string{"user.go:3-6  type  User"}},
+		{"qualified", []string{"-Q", `^Admin\.`}, []string{"user.go:8-8  field  Admin.User", "user.go:16-16  method  Admin.Rename"}},
+		{"qualified ignore case", []string{"-Q", `^admin\.r`, "-i"}, []string{"user.go:16-16  method  Admin.Rename"}},
+		{"in exact", []string{"--in", "User"}, []string{"user.go:4-4  field  User.Name", "user.go:5-5  field  User.age", "user.go:12-12  method  User.Rename", "user.go:14-14  method  User.id"}},
+		{"in is case sensitive even with -i", []string{"--in", "user", "-i"}, nil},
+		{"exported", []string{"--exported", "--in", "User"}, []string{"user.go:4-4  field  User.Name", "user.go:12-12  method  User.Rename"}},
+		{"combined", []string{"-k", "method", "--in", "User", "--name", "^id$"}, []string{"user.go:14-14  method  User.id"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stdout, stderr, code := run(t, root, c.args...)
+			wantCode := 0
+			if c.want == nil {
+				wantCode = 1
+			}
+			if code != wantCode || stderr != "" {
+				t.Errorf("code=%d stderr=%q", code, stderr)
+			}
+			expectLines(t, stdout, c.want...)
+		})
+	}
+}
+
+func TestKindValidation(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	_, stderr, code := run(t, root, "-k", "function,bogus")
+	if code != 2 || !strings.Contains(stderr, "bogus") || !strings.Contains(stderr, "function, method, type, field, constant, variable, heading") {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+	for _, k := range []string{"function", "method", "type", "field", "constant", "variable", "heading"} {
+		if _, stderr, code := run(t, root, "-k", k); code == 2 {
+			t.Errorf("kind %s rejected: %s", k, stderr)
+		}
+	}
+}
+
+func TestInvalidRegexp(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	for _, args := range [][]string{{"--name", "("}, {"-Q", "[a"}} {
+		stdout, stderr, code := run(t, root, args...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "invalid regexp") {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
+		}
+	}
+}
+
+func TestLimit(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("package a\n")
+	for i := range 5 {
+		fmt.Fprintf(&b, "func F%d() {}\n", i)
+	}
+	root := project(t, map[string]string{"a.go": b.String()})
+
+	stdout, stderr, code := run(t, root, "--limit", "2")
+	if code != 0 {
+		t.Errorf("code = %d", code)
+	}
+	expectLines(t, stdout, "a.go:2-2  function  F0", "a.go:3-3  function  F1")
+	if want := "showing 2 of 5 definitions (3 omitted)"; !strings.Contains(stderr, want) ||
+		!strings.Contains(stderr, "PATH") || !strings.Contains(stderr, "--kind") || !strings.Contains(stderr, "--name") ||
+		strings.Count(stderr, "\n") != 1 {
+		t.Errorf("notice = %q", stderr)
+	}
+
+	stdout, stderr, _ = run(t, root, "--no-limit")
+	if len(lines(stdout)) != 5 || stderr != "" {
+		t.Errorf("no-limit: %d lines, stderr=%q", len(lines(stdout)), stderr)
+	}
+	stdout, stderr, _ = run(t, root, "--limit", "5")
+	if len(lines(stdout)) != 5 || stderr != "" {
+		t.Errorf("limit == count: %d lines, stderr=%q", len(lines(stdout)), stderr)
+	}
+}
+
+func TestDefaultLimitIs200(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("package a\n")
+	for i := range 250 {
+		fmt.Fprintf(&b, "func F%03d() {}\n", i)
+	}
+	root := project(t, map[string]string{"a.go": b.String()})
+	stdout, stderr, _ := run(t, root)
+	if len(lines(stdout)) != 200 || !strings.Contains(stderr, "50 omitted") {
+		t.Errorf("lines=%d stderr=%q", len(lines(stdout)), stderr)
+	}
+}
+
+func TestLimitErrors(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--limit", "0"}, "--no-limit"},
+		{[]string{"--limit", "-3"}, "1 or more"},
+		{[]string{"--limit", "5", "--no-limit"}, "cannot be used together"},
+		{[]string{"--no-limit", "--limit", "200"}, "cannot be used together"},
+	}
+	for _, c := range cases {
+		stdout, stderr, code := run(t, root, c.args...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, c.want) {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q", c.args, code, stdout, stderr)
+		}
+	}
+	if _, _, code := run(t, root, "--limit", "0", "--help"); code != 0 {
+		t.Errorf("help should win over limit validation: code=%d", code)
+	}
+}
+
+func TestPathErrors(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n", "notes.txt": ""})
+	stdout, stderr, code := run(t, root, "a.go", "missing")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "missing") || !strings.Contains(stderr, "--name") {
+		t.Errorf("missing: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, stderr, code = run(t, root, "a.go", "notes.txt")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "notes.txt") || !strings.Contains(stderr, "unsupported") {
+		t.Errorf("unsupported: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, _, code = run(t, root, ".")
+	if code != 0 || len(lines(stdout)) != 1 {
+		t.Errorf("directory walk skips unsupported files: code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestNoMatchExitCode(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	stdout, stderr, code := run(t, root, "--name", "nothing")
+	if code != 1 || stdout != "" || stderr != "" {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, _, code = run(t, project(t, nil), ".")
+	if code != 1 || stdout != "" {
+		t.Errorf("empty dir: code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestPathsRelativeToCwd(t *testing.T) {
+	root := project(t, map[string]string{
+		"proj/a.go":  "package a\nfunc A() {}\n",
+		"other/b.go": "package b\nfunc B() {}\n",
+	})
+	cwd := filepath.Join(root, "proj")
+	stdout, _, _ := run(t, cwd, ".", "../other", "a.go")
+	expectLines(t, stdout, filepath.ToSlash(filepath.Join(root, "other", "b.go"))+":2-2  function  B", "a.go:2-2  function  A")
+}
+
+func TestDisplayPath(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "proj")
+	for _, c := range []struct{ abs, want string }{
+		{filepath.Join(cwd, "a.go"), "a.go"},
+		{filepath.Join(cwd, "sub", "a.go"), "sub/a.go"},
+		{cwd, "."},
+		{root, root},
+		{filepath.Join(root, "other", "b.go"), filepath.Join(root, "other", "b.go")},
+		{filepath.Join(root, "proj2", "b.go"), filepath.Join(root, "proj2", "b.go")},
+		{filepath.Join(cwd, "..x", "c.go"), "..x/c.go"},
+	} {
+		if got := displayPath(cwd, c.abs); got != filepath.ToSlash(c.want) {
+			t.Errorf("displayPath(%q) = %q, want %q", c.abs, got, c.want)
+		}
+	}
+}
+
+func TestPathsOutsideCwdAreAbsolute(t *testing.T) {
+	root := project(t, map[string]string{
+		"proj/a.go":       "package a\nfunc A() {}\n",
+		"proj/sub/s.go":   "package a\nfunc S() {}\n",
+		"other/b.go":      "package b\nfunc B() {}\n",
+		"other/deep/c.go": "package b\nfunc C() {}\n",
+	})
+	cwd := filepath.Join(root, "proj")
+	abs := func(p string) string { return filepath.ToSlash(filepath.Join(root, p)) }
+
+	stdout, _, _ := run(t, cwd, abs("other"))
+	expectLines(t, stdout, abs("other/b.go")+":2-2  function  B", abs("other/deep/c.go")+":2-2  function  C")
+
+	stdout, _, _ = run(t, cwd, cwd)
+	expectLines(t, stdout, "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
+
+	stdout, _, _ = run(t, cwd, ".")
+	expectLines(t, stdout, "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
+
+	stdout, _, _ = run(t, cwd, "sub", abs("other/b.go"), "a.go")
+	expectLines(t, stdout, abs("other/b.go")+":2-2  function  B", "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
+}
+
+func TestSymlinkArgument(t *testing.T) {
+	root := project(t, map[string]string{
+		"proj/a.go":  "package a\nfunc A() {}\n",
+		"other/b.go": "package b\nfunc B() {}\n",
+	})
+	cwd := filepath.Join(root, "proj")
+	if err := os.Symlink(filepath.Join(root, "other"), filepath.Join(cwd, "link")); err != nil {
+		t.Skip("symlink unsupported:", err)
+	}
+	stdout, _, _ := run(t, cwd, "link")
+	expectLines(t, stdout, "link/b.go:2-2  function  B")
+
+	outside := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, "other", "b.go"), filepath.Join(outside, "ln.go")); err != nil {
+		t.Skip("symlink unsupported:", err)
+	}
+	stdout, _, _ = run(t, cwd, filepath.Join(outside, "ln.go"))
+	expectLines(t, stdout, filepath.ToSlash(filepath.Join(outside, "ln.go"))+":2-2  function  B")
+}
+
+func TestGitignoreHiddenAndExplicit(t *testing.T) {
+	root := project(t, map[string]string{
+		".gitignore":    "gen.go\n",
+		"gen.go":        "package a\nfunc Gen() {}\n",
+		".hidden.go":    "package a\nfunc Hidden() {}\n",
+		"main.go":       "package a\nfunc Main() {}\n",
+		".git/HEAD":     "",
+		".dot/inner.go": "package a\nfunc Inner() {}\n",
+	})
+	stdout, _, _ := run(t, root)
+	expectLines(t, stdout, "main.go:2-2  function  Main")
+	stdout, _, _ = run(t, root, "gen.go", ".hidden.go")
+	expectLines(t, stdout, ".hidden.go:2-2  function  Hidden", "gen.go:2-2  function  Gen")
+}
+
+func TestSyntaxErrorWarning(t *testing.T) {
+	good := "package a\nfunc Good() {}\n"
+	bad := "package a\n\nfunc Before() {}\n\nfunc Broken( {\n"
+	root := project(t, map[string]string{"good.go": good, "bad.go": bad})
+	stdout, stderr, code := run(t, root)
+	if code != 0 {
+		t.Errorf("code = %d", code)
+	}
+	if !strings.Contains(stdout, "bad.go:3-3  function  Before") || !strings.Contains(stdout, "good.go:2-2  function  Good") {
+		t.Errorf("stdout = %q", stdout)
+	}
+	if want := "zazat: warning: syntax errors in 1 file; results may be incomplete: bad.go\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+
+	files := map[string]string{"ok.go": good}
+	for _, n := range []string{"e5", "e1", "e4", "e2", "e3"} {
+		files[n+".go"] = bad
+	}
+	root = project(t, files)
+	_, stderr, code = run(t, root)
+	want := "zazat: warning: syntax errors in 5 files; results may be incomplete: e1.go, e2.go, e3.go (+2 more)\n"
+	if code != 0 || stderr != want {
+		t.Errorf("code=%d stderr=%q, want %q", code, stderr, want)
+	}
+}
+
+func TestSyntaxErrorWarningMixedPaths(t *testing.T) {
+	bad := "package a\nfunc Before() {}\nfunc Broken( {\n"
+	root := project(t, map[string]string{"proj/bad.go": bad, "other/bad.go": bad})
+	cwd := filepath.Join(root, "proj")
+	outside := filepath.ToSlash(filepath.Join(root, "other", "bad.go"))
+	_, stderr, code := run(t, cwd, "bad.go", "../other/bad.go")
+	want := "zazat: warning: syntax errors in 2 files; results may be incomplete: " + outside + ", bad.go\n"
+	if code != 0 || stderr != want {
+		t.Errorf("code=%d stderr=%q, want %q", code, stderr, want)
+	}
+}
+
+func TestRejectedArgumentPaths(t *testing.T) {
+	root := project(t, map[string]string{"proj/notes.txt": "", "other/notes.txt": ""})
+	cwd := filepath.Join(root, "proj")
+	for _, tc := range []struct {
+		arg, want string
+	}{
+		{"../missing.go", filepath.Join(root, "missing.go")},
+		{"../proj/missing.go", "missing.go"},
+		{filepath.Join(cwd, "missing.go"), "missing.go"},
+		{filepath.Join(root, "missing.go"), filepath.Join(root, "missing.go")},
+		{"../proj/notes.txt", "notes.txt"},
+		{"../other/notes.txt", filepath.Join(root, "other", "notes.txt")},
+	} {
+		t.Run(tc.arg, func(t *testing.T) {
+			stdout, stderr, code := run(t, cwd, tc.arg)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, "zazat: "+filepath.ToSlash(tc.want)+":") {
+				t.Errorf("code=%d stdout=%q stderr=%q, want path %q", code, stdout, stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestIOErrorPaths(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	root := project(t, map[string]string{
+		"proj/locked.go": "package a\n", "proj/locked-dir/a.go": "package a\n",
+		"other/locked.go": "package a\n", "other/locked-dir/a.go": "package a\n",
+	})
+	for _, name := range []string{"proj/locked.go", "proj/locked-dir", "other/locked.go", "other/locked-dir"} {
+		path := filepath.Join(root, name)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+	}
+	cwd := filepath.Join(root, "proj")
+	_, stderr, code := run(t, cwd, ".", "../other")
+	for _, name := range []string{"locked.go", "locked-dir", filepath.ToSlash(filepath.Join(root, "other", "locked.go")), filepath.ToSlash(filepath.Join(root, "other", "locked-dir"))} {
+		if !strings.Contains(stderr, " "+name+":") {
+			t.Errorf("stderr lacks path %q: %q", name, stderr)
+		}
+	}
+	if code != 2 || strings.Contains(stderr, filepath.ToSlash(filepath.Join(cwd, "locked"))) {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestDisplayWrappedPathError(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, "locked.go")
+	pathErr := &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+	err := fmt.Errorf("extractor: %w", pathErr)
+	want := "extractor: open locked.go: " + os.ErrPermission.Error()
+	if got := displayError(cwd, err); got != want {
+		t.Errorf("displayError() = %q, want %q", got, want)
+	}
+	if pathErr.Path != path {
+		t.Errorf("original path changed to %q", pathErr.Path)
+	}
+}
+
+func TestSyntaxErrorOnlyFileStillExitsByOutput(t *testing.T) {
+	root := project(t, map[string]string{"bad.go": "package a\nfunc Broken( {\n"})
+	_, stderr, code := run(t, root)
+	if code != 0 && code != 1 {
+		t.Errorf("syntax error must not force exit 2: code=%d", code)
+	}
+	if !strings.Contains(stderr, "warning: syntax errors") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	root := project(t, map[string]string{"ok.go": "package a\nfunc Ok() {}\n", "locked.go": "package a\nfunc Locked() {}\n"})
+	if err := os.Chmod(filepath.Join(root, "locked.go"), 0); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := run(t, root)
+	expectLines(t, stdout, "ok.go:2-2  function  Ok")
+	if code != 2 || !strings.Contains(stderr, "locked.go") {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestExtractorInitFailure(t *testing.T) {
+	orig := languages[0].new
+	languages[0].new = func() (extractor, error) { return nil, fmt.Errorf("boom") }
+	t.Cleanup(func() { languages[0].new = orig })
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	stdout, stderr, code := run(t, root)
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "init .go extractor: boom") {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestHelp(t *testing.T) {
+	for _, flag := range []string{"--help", "-h"} {
+		stdout, stderr, code := run(t, t.TempDir(), flag)
+		if code != 0 || stderr != "" {
+			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
+		}
+		for _, want := range []string{"--no-limit", "--limit", "--kind", "--name", "-Q, --qualified", "--in", "-s, --signature", "-i, --ignore-case", "--exported", "--lang", "Examples:"} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("%s: help lacks %q", flag, want)
+			}
+		}
+	}
+}
+
+func TestUnknownFlagsAndNoShortForms(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	for _, args := range [][]string{{"--bogus"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--json"}} {
+		stdout, stderr, code := run(t, root, args...)
+		if code != 2 || stdout != "" || stderr == "" {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
+		}
+	}
+}
+
+func TestDeterministicAcrossWorkers(t *testing.T) {
+	files := map[string]string{}
+	for i := range 60 {
+		files[fmt.Sprintf("d%02d/f%02d.go", i%7, i)] = fmt.Sprintf("package p\nfunc A%d() {}\ntype T%d struct{ X int }\n", i, i)
+	}
+	root := project(t, files)
+	first, _, _ := run(t, root, "--no-limit")
+	for range 5 {
+		again, _, _ := run(t, root, "--no-limit")
+		if again != first {
+			t.Fatalf("output differs between runs")
+		}
+	}
+	ls := lines(first)
+	for i := 1; i < len(ls); i++ {
+		if pathOf(ls[i]) < pathOf(ls[i-1]) {
+			t.Fatalf("not sorted by path: %q before %q", ls[i-1], ls[i])
+		}
+	}
+}
+
+func pathOf(line string) string { return line[:strings.Index(line, ":")] }
+
+var mixedFiles = map[string]string{
+	"a.go":      "package a\nfunc GoFunc() {}\n",
+	"b.py":      "def py_func(): pass\n",
+	"c.pyi":     "def stub_func() -> None: ...\n",
+	"d.ts":      "const cast = <number>value;\nexport function tsFunc() {}\n",
+	"e.tsx":     "export const View = () => <div />;\n",
+	"f.mts":     "export function mtsFunc() {}\n",
+	"g.cts":     "export function ctsFunc() {}\n",
+	"h.js":      "function jsFunc() {}\n",
+	"i.jsx":     "const Comp = () => <p />;\n",
+	"j.mjs":     "export function mjsFunc() {}\n",
+	"k.cjs":     "function cjsFunc() {}\n",
+	"notes.rb":  "def ruby; end\n",
+	"README.md": "# title\n",
+}
+
+func TestMixedLanguages(t *testing.T) {
+	root := project(t, mixedFiles)
+	stdout, stderr, code := run(t, root)
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, stdout,
+		"a.go:2-2  function  GoFunc",
+		"b.py:1-1  function  py_func",
+		"c.pyi:1-1  function  stub_func",
+		"d.ts:1-1  constant  cast",
+		"d.ts:2-2  function  tsFunc",
+		"e.tsx:1-1  function  View",
+		"f.mts:1-1  function  mtsFunc",
+		"g.cts:1-1  function  ctsFunc",
+		"h.js:1-1  function  jsFunc",
+		"i.jsx:1-1  function  Comp",
+		"j.mjs:1-1  function  mjsFunc",
+		"k.cjs:1-1  function  cjsFunc",
+	)
+}
+
+func TestLangFilter(t *testing.T) {
+	root := project(t, mixedFiles)
+	goOnly := []string{"a.go:2-2  function  GoFunc"}
+	python := []string{"b.py:1-1  function  py_func", "c.pyi:1-1  function  stub_func"}
+	typescript := []string{"d.ts:1-1  constant  cast", "d.ts:2-2  function  tsFunc", "e.tsx:1-1  function  View", "f.mts:1-1  function  mtsFunc", "g.cts:1-1  function  ctsFunc"}
+	javascript := []string{"h.js:1-1  function  jsFunc", "i.jsx:1-1  function  Comp", "j.mjs:1-1  function  mjsFunc", "k.cjs:1-1  function  cjsFunc"}
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--lang", "go"}, goOnly},
+		{[]string{"--lang", "python"}, python},
+		{[]string{"--lang", "py"}, python},
+		{[]string{"--lang", "typescript"}, typescript},
+		{[]string{"--lang", "ts"}, typescript},
+		{[]string{"--lang", "javascript"}, javascript},
+		{[]string{"--lang", "js"}, javascript},
+		{[]string{"--lang", "go,py"}, append(append([]string{}, goOnly...), python...)},
+		{[]string{"--lang", "js", "--lang", "go"}, append(append([]string{}, goOnly...), javascript...)},
+	}
+	for _, c := range cases {
+		stdout, stderr, code := run(t, root, c.args...)
+		if code != 0 || stderr != "" {
+			t.Errorf("%v: code=%d stderr=%q", c.args, code, stderr)
+		}
+		expectLines(t, stdout, c.want...)
+	}
+}
+
+func TestLangValidation(t *testing.T) {
+	root := project(t, mixedFiles)
+	for _, v := range []string{"rust", "go,ruby", "Go", ""} {
+		stdout, stderr, code := run(t, root, "--lang", v)
+		want := "(valid: go, python (py), typescript (ts), javascript (js))"
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "invalid language") || !strings.Contains(stderr, want) {
+			t.Errorf("%q: code=%d stdout=%q stderr=%q", v, code, stdout, stderr)
+		}
+	}
+}
+
+func TestExplicitFileOfUnselectedLanguageIsSkipped(t *testing.T) {
+	root := project(t, mixedFiles)
+	stdout, stderr, code := run(t, root, "--lang", "go", "b.py", "a.go")
+	if code != 0 || stderr != "" {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, stdout, "a.go:2-2  function  GoFunc")
+	stdout, stderr, code = run(t, root, "--lang", "go", "b.py")
+	if code != 1 || stdout != "" || stderr != "" {
+		t.Errorf("only unselected: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestUnsupportedExplicitFile(t *testing.T) {
+	root := project(t, mixedFiles)
+	for _, f := range []string{"notes.rb", "README.md"} {
+		stdout, stderr, code := run(t, root, "--lang", "go", f)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, f+": unsupported file type") {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q", f, code, stdout, stderr)
+		}
+	}
+}
+
+func TestSyntaxErrorWarningAcrossLanguages(t *testing.T) {
+	root := project(t, map[string]string{
+		"ok.py":  "def ok(): pass\n",
+		"bad.py": "def before(): pass\n\ndef broken(:\n",
+		"bad.ts": "function before() {}\n\nfunction broken( {\n",
+		"jsx.ts": "const v = () => <div />;\n",
+	})
+	stdout, stderr, code := run(t, root)
+	if code != 0 {
+		t.Errorf("code = %d", code)
+	}
+	for _, want := range []string{"bad.py:1-1  function  before", "bad.ts:1-1  function  before", "ok.py:1-1  function  ok"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q: %q", want, stdout)
+		}
+	}
+	if want := "zazat: warning: syntax errors in 3 files; results may be incomplete: bad.py, bad.ts, jsx.ts\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+func TestLanguageTableMatchesExtractors(t *testing.T) {
+	snippets := map[string]string{
+		"go":         "package a\nfunc F() {}\n",
+		"python":     "def f(): pass\n",
+		"typescript": "function f() {}\n",
+		"javascript": "function f() {}\n",
+	}
+	seen := map[string]bool{}
+	for _, l := range languages {
+		for _, ext := range l.exts {
+			if seen[ext] {
+				t.Errorf("extension %s listed twice", ext)
+			}
+			seen[ext] = true
+		}
+		if _, err := parseLanguage(l.name); err != nil {
+			t.Errorf("%s: %v", l.name, err)
+		}
+		ex, err := l.new()
+		if err != nil {
+			t.Fatalf("%s: %v", l.name, err)
+		}
+		defs, err := ex.Extract("x"+l.exts[0], []byte(snippets[l.name]))
+		ex.Close()
+		if err != nil || len(defs) != 1 || defs[0].Language != l.name {
+			t.Errorf("%v: defs=%+v err=%v", l.exts, defs, err)
+		}
+	}
+	for alias, target := range languageAliases {
+		if got, err := parseLanguage(alias); err != nil || got != target {
+			t.Errorf("alias %s = %q, %v", alias, got, err)
+		}
+	}
+}
