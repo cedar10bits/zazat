@@ -1,0 +1,9 @@
+{"kind":"function","subkind":"function","name":"first","container":null,"qualified_name":"first","signature":"def first()","exported":true,"language":"python","path":"docs.py","start_line":1,"end_line":4}
+{"kind":"function","subkind":"function","name":"second","container":null,"qualified_name":"second","signature":"def second()","exported":true,"language":"python","path":"docs.py","start_line":8,"end_line":9}
+{"kind":"variable","subkind":"assignment","name":"x","container":null,"qualified_name":"x","signature":"x","exported":true,"language":"python","path":"docs.py","start_line":12,"end_line":12}
+{"kind":"function","subkind":"function","name":"third","container":null,"qualified_name":"third","signature":"def third()","exported":true,"language":"python","path":"docs.py","start_line":13,"end_line":14}
+{"kind":"function","subkind":"function","name":"block_owner","container":null,"qualified_name":"block_owner","signature":"def block_owner()","exported":true,"language":"python","path":"docs.py","start_line":17,"end_line":19}
+{"kind":"function","subkind":"function","name":"fourth","container":null,"qualified_name":"fourth","signature":"def fourth()","exported":true,"language":"python","path":"docs.py","start_line":20,"end_line":21}
+{"kind":"type","subkind":"class","name":"K","container":null,"qualified_name":"K","signature":"class K","exported":true,"language":"python","path":"docs.py","start_line":24,"end_line":32}
+{"kind":"method","subkind":"staticmethod","name":"m","container":"K","qualified_name":"K.m","signature":"def m()","exported":true,"language":"python","path":"docs.py","start_line":25,"end_line":29}
+{"kind":"field","subkind":"attribute","name":"attr","container":"K","qualified_name":"K.attr","signature":"attr","exported":true,"language":"python","path":"docs.py","start_line":31,"end_line":32}

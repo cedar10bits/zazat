@@ -1,0 +1,6 @@
+{"kind":"type","subkind":"class","name":"S","container":null,"qualified_name":"S","signature":"class S","exported":true,"language":"python","path":"stub.pyi","start_line":3,"end_line":7}
+{"kind":"field","subkind":"attribute","name":"attr","container":"S","qualified_name":"S.attr","signature":"attr: int","declared_type":"int","exported":true,"language":"python","path":"stub.pyi","start_line":4,"end_line":4}
+{"kind":"method","subkind":"method","name":"m","container":"S","qualified_name":"S.m","signature":"def m(self, x: int) -> str","exported":true,"language":"python","path":"stub.pyi","start_line":5,"end_line":5}
+{"kind":"method","subkind":"method","name":"o","container":"S","qualified_name":"S.o","signature":"def o(self) -> None","exported":true,"language":"python","path":"stub.pyi","start_line":6,"end_line":7}
+{"kind":"function","subkind":"function","name":"f","container":null,"qualified_name":"f","signature":"def f(a: int = ...) -> None","exported":true,"language":"python","path":"stub.pyi","start_line":9,"end_line":9}
+{"kind":"constant","subkind":"assignment","name":"VERSION","container":null,"qualified_name":"VERSION","signature":"VERSION: str","declared_type":"str","exported":true,"language":"python","path":"stub.pyi","start_line":10,"end_line":10}
