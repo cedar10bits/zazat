@@ -38,6 +38,9 @@ func ParseKind(s string) (Kind, error) {
 	return "", fmt.Errorf("invalid kind %q (valid: %s)", s, KindNames())
 }
 
+// LineRange is a 1-based inclusive range of source lines.
+type LineRange struct{ Start, End int }
+
 // Definition is one source definition. An empty Container means no container
 // (null); an empty DeclaredType means the definition has no type annotation.
 type Definition struct {
@@ -56,6 +59,9 @@ type Definition struct {
 	EndLine              int
 	// DocStartLine is StartLine extended back over the leading doc comment, if any.
 	DocStartLine int
+	// Docstrings are 1-based inclusive ranges within the definition after StartLine,
+	// sorted by Start and non-overlapping; --body replaces them unless --doc is set.
+	Docstrings []LineRange
 }
 
 func (d Definition) QualifiedName() string {

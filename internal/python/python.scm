@@ -7,3 +7,6 @@
 (comment) @comment
 (module (expression_statement (assignment left: (identifier) @_n right: (_) @all.set) (#eq? @_n "__all__")))
 (module (expression_statement (augmented_assignment left: (identifier) @_n operator: "+=" right: (_) @all.add) (#eq? @_n "__all__")))
+
+(function_definition body: (block) @docstring.block)
+(class_definition body: (block) @docstring.block)

@@ -19,15 +19,18 @@ import (
 // Skip are node kinds dropped from signatures, Collapse replaces a node kind
 // spanning several lines with fixed text, and Brackets lists open/close
 // pairs ("()[]") for the line-break rules of signature rendering.
+// Docstrings optionally returns 1-based inclusive, non-overlapping ranges;
+// Extract calls it after the match loop, with Aux populated, and sorts its results.
 type Spec struct {
-	Language string
-	Grammar  unsafe.Pointer
-	Query    string
-	Atoms    []string
-	Skip     []string
-	Collapse map[string]string
-	Brackets string
-	NewHooks func(f *File) Hooks
+	Language   string
+	Grammar    unsafe.Pointer
+	Query      string
+	Atoms      []string
+	Skip       []string
+	Collapse   map[string]string
+	Brackets   string
+	Docstrings func(f *File) []definition.LineRange
+	NewHooks   func(f *File) Hooks
 }
 
 // Hooks turns one captured definition into zero or more definitions.
@@ -273,6 +276,11 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 	sortByStart(leading)
 	f.comments, f.leading = comments, leading
 
+	var docstrings []definition.LineRange
+	if e.spec.Docstrings != nil {
+		docstrings = e.spec.Docstrings(f)
+		sort.Slice(docstrings, func(i, j int) bool { return docstrings[i].Start < docstrings[j].Start })
+	}
 	hooks := e.spec.NewHooks(f)
 	type frame struct {
 		end   uint
@@ -344,6 +352,11 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 	defs := make([]definition.Definition, len(entries))
 	for i, en := range entries {
 		defs[i] = en.def
+		a := sort.Search(len(docstrings), func(j int) bool { return docstrings[j].Start > en.def.StartLine })
+		b := sort.Search(len(docstrings), func(j int) bool { return docstrings[j].End > en.def.EndLine })
+		if a < b {
+			defs[i].Docstrings = docstrings[a:b:b]
+		}
 	}
 	if root.HasError() {
 		return defs, definition.ErrSyntax

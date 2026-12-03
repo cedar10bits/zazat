@@ -148,6 +148,118 @@ func TestOutputModes(t *testing.T) {
 	}
 }
 
+func TestDocAndBodyModes(t *testing.T) {
+	root := project(t, map[string]string{
+		"widget.ts": "class Widget {\n  // Handles clicks.\n  @First()\n  // Between.\n  @Second()\n\n  click(): void {}\n}\n",
+	})
+	body := []string{"  @First()", "  // Between.", "  @Second()", "", "  click(): void {}"}
+	numbered := []string{"3\t  @First()", "4\t  // Between.", "5\t  @Second()", "6\t", "7\t  click(): void {}"}
+	for _, tc := range []struct {
+		name       string
+		args, want []string
+	}{
+		{"default", nil, []string{"widget.ts:3-7  click(): void"}},
+		{"doc", []string{"--doc"}, []string{"widget.ts:2-7  click(): void"}},
+		{"body", []string{"--body"}, append([]string{"widget.ts:3-7  click(): void"}, body...)},
+		{"numbered body", []string{"--numbered-body"}, append([]string{"widget.ts:3-7  click(): void"}, numbered...)},
+		{"body and numbered body", []string{"--body", "--numbered-body"}, append([]string{"widget.ts:3-7  click(): void"}, numbered...)},
+		{"long doc body", []string{"--body", "--doc", "--long"}, append([]string{"widget.ts:2-7  method  Widget.click  click(): void", "  // Handles clicks."}, body...)},
+		{"no signature body", []string{"--body", "--no-signature"}, append([]string{"widget.ts:3-7  method  Widget.click"}, body...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, stderr, code := run(t, root, append([]string{"--in", "Widget"}, tc.args...)...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("code=%d stderr=%q", code, stderr)
+			}
+			expectLines(t, out, tc.want...)
+		})
+	}
+}
+
+func TestBodyNestedAndSharedRanges(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\n// Type doc.\ntype T struct {\n\t// Field doc.\n\tF, G int\n}\n"})
+	for _, tc := range []struct {
+		args, want []string
+	}{
+		{[]string{"-k", "type,field"}, []string{
+			"a.go:3-6  type T struct", "type T struct {", "\t// Field doc.", "\tF, G int", "}",
+			"", "a.go:5-5  [T] F int", "", "a.go:5-5  [T] G int",
+		}},
+		{[]string{"--in", "T", "--doc"}, []string{
+			"a.go:4-5  F int", "\t// Field doc.", "\tF, G int", "", "a.go:4-5  G int",
+		}},
+	} {
+		out, stderr, code := run(t, root, append([]string{"--body"}, tc.args...)...)
+		if code != 0 || stderr != "" {
+			t.Fatalf("code=%d stderr=%q", code, stderr)
+		}
+		expectLines(t, out, tc.want...)
+	}
+}
+
+func TestBodyCRLFOutsideWorkingDirectory(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\r\n// Doc.\r\nfunc A() {\r\n}"})
+	path := filepath.Join(root, "a.go")
+	out, stderr, code := run(t, t.TempDir(), path, "--doc", "--body")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, filepath.ToSlash(path)+":2-4  func A()", "// Doc.", "func A() {", "}")
+}
+
+func TestBodyLongSourceLine(t *testing.T) {
+	comment := "// " + strings.Repeat("a", 70_000)
+	root := project(t, map[string]string{"a.go": "package p\n" + comment + "\nfunc A() {}\n"})
+	out, stderr, code := run(t, root, "--body", "--doc")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	if want := "a.go:2-3  func A()\n" + comment + "\nfunc A() {}\n"; out != want {
+		t.Errorf("body differs from source, got %d bytes, want %d", len(out), len(want))
+	}
+}
+
+func TestBodyLimit(t *testing.T) {
+	large := "package p\nfunc Large() {\n" + strings.Repeat("\n", 999) + "}\nfunc Tail() {}\n"
+	exact := "package p\nfunc Exact() {\n" + strings.Repeat("\n", 998) + "}\n"
+	nested := "package p\ntype Nested struct {\n  Inside int\n" + strings.Repeat("\n", 996) +
+		"  Across struct {\n    X int\n  }\n  After int\n}\n"
+	root := project(t, map[string]string{"large.go": large, "exact.go": exact, "nested.go": nested})
+	const notice = "zazat: bodies cut at 1000 lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n"
+	t.Run("unnumbered cut", func(t *testing.T) {
+		out, stderr, code := run(t, root, "large.go", "--body")
+		want := "large.go:2-1002  func Large()\nfunc Large() {\n" + strings.Repeat("\n", 999) + "\nlarge.go:1003-1003  func Tail()\n"
+		if code != 0 || stderr != fmt.Sprintf(notice, 2) || out != want {
+			t.Errorf("code=%d stderr=%q, output matches=%t", code, stderr, out == want)
+		}
+	})
+	for _, tc := range []struct {
+		name           string
+		args           []string
+		numbered       int
+		ending, notice string
+	}{
+		{"exact", []string{"exact.go"}, 1000, "\n1001\t}\n", ""},
+		{"cut", []string{"large.go"}, 1000, "\n1001\t\n\nlarge.go:1003-1003  func Tail()\n", fmt.Sprintf(notice, 2)},
+		{"nested cut", []string{"nested.go", "-k", "type,field", "--no-signature"}, 1000,
+			"\n1001\t    X int\n\nnested.go:3-3  field  Nested.Inside\n\nnested.go:1000-1002  field  Nested.Across\n\nnested.go:1003-1003  field  Nested.After\n",
+			fmt.Sprintf(notice, 3)},
+		{"unlimited", []string{"large.go", "--no-limit"}, 1002, "\n1002\t}\n\nlarge.go:1003-1003  func Tail()\n1003\tfunc Tail() {}\n", ""},
+		{"definition limit", []string{"large.go", "--limit", "1", "-k", "function"}, 1000, "\n1001\t\n",
+			"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name\n" + fmt.Sprintf(notice, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, stderr, code := run(t, root, append([]string{"--numbered-body"}, tc.args...)...)
+			if code != 0 || stderr != tc.notice {
+				t.Fatalf("code=%d stderr=%q, want %q", code, stderr, tc.notice)
+			}
+			if got := strings.Count(out, "\t"); got != tc.numbered || !strings.HasSuffix(out, tc.ending) {
+				t.Errorf("got %d numbered lines, want %d and suffix %q", got, tc.numbered, tc.ending)
+			}
+		})
+	}
+}
+
 func TestGoContainerOutput(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package p\ntype Reader interface { Read() }\ntype User struct { Name string }\nfunc (u User) Run() {}\n"})
 	for _, tc := range []struct {
@@ -616,17 +728,22 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "-i, --ignore-case", "--exported", "--lang", "Container is omitted if absent or known from --in or the signature.", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "Container is omitted if absent or known from --in or the signature.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}
+		}
+		bodyHelp := "\n      --body             print each definition's source below its line (1000 lines max)\n" +
+			"      --numbered-body    print each definition's source with line numbers (implies --body)\n"
+		if !strings.Contains(stdout, bodyHelp) {
+			t.Errorf("%s: help lacks adjacent body options", flag)
 		}
 	}
 }
 
 func TestUnknownFlagsAndNoShortForms(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
-	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--json"}} {
+	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"-b"}, {"-d"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--json"}, {"--line-numbers"}} {
 		stdout, stderr, code := run(t, root, args...)
 		if code != 2 || stdout != "" || stderr == "" {
 			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
@@ -812,4 +929,64 @@ func TestLanguageTableMatchesExtractors(t *testing.T) {
 			t.Errorf("alias %s = %q, %v", alias, got, err)
 		}
 	}
+}
+
+func TestPythonDocstringBodies(t *testing.T) {
+	src := "class C:\r\n    \"\"\"Class.\r\n    Details.\r\n    \"\"\"\r\n    def method(self):\r\n        \"\"\"Method.\r\n        Details.\r\n        \"\"\"\r\n"
+	root := project(t, map[string]string{"a.pyi": src})
+	out, stderr, code := run(t, root, "--body")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    ... docstring lines 3-4 omitted (--doc)", "    def method(self):", "        \"\"\"Method.", "        ... docstring lines 7-8 omitted (--doc)", "", "a.pyi:5-8  [C] def method(self)")
+	out, stderr, code = run(t, root, "--numbered-body")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "a.pyi:1-8  class C", "1\tclass C:", "2\t    \"\"\"Class.", "\t    ... docstring lines 3-4 omitted (--doc)", "5\t    def method(self):", "6\t        \"\"\"Method.", "\t        ... docstring lines 7-8 omitted (--doc)", "", "a.pyi:5-8  [C] def method(self)")
+	out, stderr, code = run(t, root, "--body", "--doc")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    Details.", "    \"\"\"", "    def method(self):", "        \"\"\"Method.", "        Details.", "        \"\"\"", "", "a.pyi:5-8  [C] def method(self)")
+}
+
+func TestPythonDocstringBodyLimit(t *testing.T) {
+	root := project(t, map[string]string{
+		"long.py":   "def f():\n    \"\"\"Summary.\n" + strings.Repeat("    detail\n", 1100) + "    \"\"\"\n    pass\n",
+		"marker.py": "def f():\n" + strings.Repeat("    pass\n", 996) + "    def local():\n        \"\"\"Summary.\n        detail\n        \"\"\"\n    pass\n",
+		"cut.py":    "def f():\n" + strings.Repeat("    pass\n", 998) + "    def local():\n        \"\"\"Summary.\n        detail\n        \"\"\"\n",
+	})
+	out, stderr, code := run(t, root, "long.py", "--body")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "long.py:1-1104  def f()", "def f():", "    \"\"\"Summary.", "    ... docstring lines 3-1103 omitted (--doc)", "    pass")
+	out, stderr, code = run(t, root, "marker.py", "--numbered-body")
+	if code != 0 || !strings.Contains(stderr, "1 definitions shown without full body") || !strings.HasSuffix(out, "\n\t        ... docstring lines 1000-1001 omitted (--doc)\n") {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	out, stderr, code = run(t, root, "cut.py", "--numbered-body")
+	if code != 0 || !strings.Contains(stderr, "1 definitions shown without full body") || !strings.HasSuffix(out, "\n1000\t    def local():\n") {
+		t.Fatalf("code=%d stderr=%q suffix=%q", code, stderr, out[len(out)-60:])
+	}
+}
+
+func TestBodyLimitPreservesPreviousRange(t *testing.T) {
+	src := "class A:\n" + strings.Repeat("    pass\n", 988) + "    class D:\n" + strings.Repeat("        pass\n", 4) + "        def e(self):\n            pass\n" + strings.Repeat("        pass\n", 14)
+	root := project(t, map[string]string{"a.py": src})
+	out, stderr, code := run(t, root, "-k", "type,method", "--body")
+	want := "zazat: bodies cut at 1000 lines; 2 definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n"
+	if code != 0 || stderr != want || !strings.HasSuffix(out, "\na.py:990-1010  [A] class D\n\na.py:995-996  [A.D] def e(self)\n") {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestContinuedDocstringBody(t *testing.T) {
+	root := project(t, map[string]string{"a.py": "def f():\n    \"\"\"\\\r\n    Summary.\r\n    Details.\r\n    \"\"\"\r\n"})
+	out, stderr, code := run(t, root, "--body")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "a.py:1-5  def f()", "def f():", "    \"\"\"\\", "    Summary.", "    ... docstring lines 4-5 omitted (--doc)")
 }

@@ -14,19 +14,20 @@ import (
 )
 
 type golden struct {
-	Kind          string  `json:"kind"`
-	Subkind       string  `json:"subkind"`
-	Name          string  `json:"name"`
-	Container     *string `json:"container"`
-	QualifiedName string  `json:"qualified_name"`
-	Signature     string  `json:"signature"`
-	DeclaredType  string  `json:"declared_type,omitempty"`
-	Exported      bool    `json:"exported"`
-	Language      string  `json:"language"`
-	Path          string  `json:"path"`
-	StartLine     int     `json:"start_line"`
-	EndLine       int     `json:"end_line"`
-	DocStartLine  int     `json:"doc_start_line"`
+	Kind          string   `json:"kind"`
+	Subkind       string   `json:"subkind"`
+	Name          string   `json:"name"`
+	Container     *string  `json:"container"`
+	QualifiedName string   `json:"qualified_name"`
+	Signature     string   `json:"signature"`
+	DeclaredType  string   `json:"declared_type,omitempty"`
+	Exported      bool     `json:"exported"`
+	Language      string   `json:"language"`
+	Path          string   `json:"path"`
+	StartLine     int      `json:"start_line"`
+	EndLine       int      `json:"end_line"`
+	DocStartLine  int      `json:"doc_start_line"`
+	Docstrings    [][2]int `json:"docstrings,omitempty"`
 }
 
 func Serialize(t *testing.T, defs []definition.Definition) string {
@@ -44,6 +45,9 @@ func Serialize(t *testing.T, defs []definition.Definition) string {
 			DeclaredType: d.DeclaredType, Exported: d.Exported,
 			Language: d.Language, Path: d.Path,
 			StartLine: d.StartLine, EndLine: d.EndLine, DocStartLine: d.DocStartLine,
+		}
+		for _, r := range d.Docstrings {
+			g.Docstrings = append(g.Docstrings, [2]int{r.Start, r.End})
 		}
 		if d.Container != "" {
 			c := d.Container

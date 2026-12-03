@@ -3,15 +3,18 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -25,6 +28,7 @@ import (
 )
 
 const defaultLimit = 200
+const defaultBodyLimit = 1000
 
 type extractor interface {
 	definition.Extractor
@@ -107,6 +111,7 @@ type options struct {
 	qualified *regexp.Regexp
 	in        string
 	exported  bool
+	body      bool
 }
 
 func (o *options) selected(path string) bool {
@@ -144,6 +149,7 @@ Usage: zazat [PATH...] [OPTIONS]
 PATH is a file or directory (default "."). Directories are walked
 recursively and follow .gitignore. Output is one definition per line:
   path:start-end  [container] signature
+start is the declaration line (decorators included); --doc moves it to the doc comment.
 Container is omitted if absent or known from --in or the signature.
 
 Options:
@@ -157,14 +163,17 @@ Options:
   -i, --ignore-case      make --name and -Q case-insensitive
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
-      --limit N          maximum number of lines, 1 or more (default 200)
-      --no-limit         remove the line limit
+      --doc              start ranges at the leading doc comment and print docstrings in full
+      --body             print each definition's source below its line (` + strconv.Itoa(defaultBodyLimit) + ` lines max)
+      --numbered-body    print each definition's source with line numbers (implies --body)
+      --limit N          maximum number of definitions, 1 or more (default 200)
+      --no-limit         remove the definition and body limits
   -h, --help             show this help
 
 Examples:
-  zazat src/                           list definitions under src/
-  zazat --in User -k method            methods of type User
-  zazat -k function --name '^Parse' .  functions whose name starts with Parse
+  zazat src/                                  list definitions under src/
+  zazat --in User -k method                   methods of type User
+  zazat -k function --name '^Parse' --body .  functions starting with Parse, with source
 `
 }
 
@@ -182,8 +191,11 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name and -Q case-insensitive")
 	exported := fs.Bool("exported", false, "only exported definitions")
 	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
-	limit := fs.Int("limit", defaultLimit, "maximum number of lines, 1 or more")
-	noLimit := fs.Bool("no-limit", false, "remove the line limit")
+	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
+	body := fs.Bool("body", false, "print each definition's source below its line")
+	numberedBody := fs.Bool("numbered-body", false, "print each definition's source with line numbers (implies --body)")
+	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
+	noLimit := fs.Bool("no-limit", false, "remove the definition and body limits")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -219,7 +231,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		_, err := parseLanguage("")
 		return fail("%v", err)
 	}
-	opts := &options{in: *in, exported: *exported}
+	opts := &options{in: *in, exported: *exported, body: *body || *numberedBody}
 	if len(*kinds) > 0 {
 		opts.kinds = map[definition.Kind]bool{}
 		for _, s := range *kinds {
@@ -275,9 +287,8 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		defs = defs[:*limit]
 	}
 	out := bufio.NewWriter(stdout)
-	for _, d := range defs {
-		fmt.Fprintln(out, formatLine(d, lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != ""}))
-	}
+	format := lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}
+	cut := writeDefinitions(out, defs, format, res.sources, *noLimit)
 	if err := out.Flush(); err != nil {
 		return fail("write: %v", err)
 	}
@@ -288,6 +299,9 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 			notice += " (fields need -k field)"
 		}
 		fmt.Fprintf(stderr, notice+"\n", len(defs), total, total-len(defs))
+	}
+	if cut > 0 {
+		fmt.Fprintf(stderr, "zazat: bodies cut at %d lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n", defaultBodyLimit, cut)
 	}
 	if n := len(res.syntax); n > 0 {
 		sort.Strings(res.syntax)
@@ -317,11 +331,18 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 }
 
 type lineFormat struct {
-	long, noSignature, containerKnown bool
+	long, noSignature, containerKnown, doc, numberedBody bool
+}
+
+func (f lineFormat) startLine(d definition.Definition) int {
+	if f.doc {
+		return d.DocStartLine
+	}
+	return d.StartLine
 }
 
 func formatLine(d definition.Definition, format lineFormat) string {
-	location := fmt.Sprintf("%s:%d-%d", d.Path, d.StartLine, d.EndLine)
+	location := fmt.Sprintf("%s:%d-%d", d.Path, format.startLine(d), d.EndLine)
 	if format.noSignature {
 		return fmt.Sprintf("%s  %s  %s", location, d.Kind, d.QualifiedName())
 	}
@@ -332,6 +353,69 @@ func formatLine(d definition.Definition, format lineFormat) string {
 		return fmt.Sprintf("%s  [%s] %s", location, d.Container, d.Signature)
 	}
 	return location + "  " + d.Signature
+}
+
+func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFormat, sources map[string][]byte, noLimit bool) int {
+	var path string
+	var sourceLines [][]byte
+	var previousStart, previousEnd int
+	remaining, cut := defaultBodyLimit, 0
+	for i, d := range defs {
+		if sources != nil && i > 0 {
+			fmt.Fprintln(out)
+		}
+		fmt.Fprintln(out, formatLine(d, format))
+		if sources == nil {
+			continue
+		}
+		if d.Path != path {
+			path = d.Path
+			sourceLines = nil
+			previousStart, previousEnd = 0, 0
+		}
+		start, end := format.startLine(d), d.EndLine
+		if start >= previousStart && end <= previousEnd {
+			continue
+		}
+		if sourceLines == nil {
+			sourceLines = bytes.Split(sources[path], []byte("\n"))
+		}
+		printedEnd := start - 1
+		docstrings := d.Docstrings
+		if format.doc {
+			docstrings = nil
+		}
+		for row := start; row <= end; {
+			if !noLimit && remaining == 0 {
+				cut++
+				break
+			}
+			if len(docstrings) > 0 && docstrings[0].Start == row {
+				r := docstrings[0]
+				docstrings = docstrings[1:]
+				previous := bytes.TrimSuffix(sourceLines[row-2], []byte("\r"))
+				indent := previous[:len(previous)-len(bytes.TrimLeft(previous, " \t"))]
+				if format.numberedBody {
+					fmt.Fprint(out, "\t")
+				}
+				fmt.Fprintf(out, "%s... docstring lines %d-%d omitted (--doc)\n", indent, r.Start, r.End)
+				printedEnd = r.End
+				row = r.End + 1
+			} else {
+				if format.numberedBody {
+					fmt.Fprintf(out, "%d\t", row)
+				}
+				fmt.Fprintf(out, "%s\n", bytes.TrimSuffix(sourceLines[row-1], []byte("\r")))
+				printedEnd = row
+				row++
+			}
+			remaining--
+		}
+		if printedEnd >= start {
+			previousStart, previousEnd = start, printedEnd
+		}
+	}
+	return cut
 }
 
 func displayError(cwd string, err error) string {
@@ -366,9 +450,10 @@ func compile(flag, pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 }
 
 type scanResult struct {
-	defs   []definition.Definition
-	syntax []string
-	errs   []error
+	defs    []definition.Definition
+	syntax  []string
+	errs    []error
+	sources map[string][]byte
 }
 
 // scan parses every file of the plan on one extractor set per worker and
@@ -425,10 +510,17 @@ func scan(plan *walk.Plan, cwd string, opts *options) scanResult {
 					res.errs = append(res.errs, fmt.Errorf("%s: %w", path, err))
 					continue
 				}
+				before := len(res.defs)
 				for _, d := range defs {
 					if opts.match(d) {
 						res.defs = append(res.defs, d)
 					}
+				}
+				if opts.body && len(res.defs) > before {
+					if res.sources == nil {
+						res.sources = make(map[string][]byte)
+					}
+					res.sources[path] = src
 				}
 			}
 		}(&results[w])
@@ -436,10 +528,14 @@ func scan(plan *walk.Plan, cwd string, opts *options) scanResult {
 	wg.Wait()
 
 	var all scanResult
+	if opts.body {
+		all.sources = make(map[string][]byte)
+	}
 	for _, r := range results {
 		all.defs = append(all.defs, r.defs...)
 		all.syntax = append(all.syntax, r.syntax...)
 		all.errs = append(all.errs, r.errs...)
+		maps.Copy(all.sources, r.sources)
 	}
 	all.errs = append(all.errs, walkErrs...)
 	return all

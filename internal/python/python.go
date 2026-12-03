@@ -2,6 +2,7 @@
 package python
 
 import (
+	"bytes"
 	_ "embed"
 	"sort"
 	"strings"
@@ -18,13 +19,14 @@ import (
 var queryText string
 
 var spec = &extract.Spec{
-	Language: "python",
-	Grammar:  tspy.Language(),
-	Query:    queryText,
-	Atoms:    []string{"string"},
-	Skip:     []string{"comment", "line_continuation"},
-	Brackets: "()[]",
-	NewHooks: func(f *extract.File) extract.Hooks { return &hooks{f: f} },
+	Language:   "python",
+	Grammar:    tspy.Language(),
+	Query:      queryText,
+	Atoms:      []string{"string"},
+	Skip:       []string{"comment", "line_continuation"},
+	Brackets:   "()[]",
+	Docstrings: docstrings,
+	NewHooks:   func(f *extract.File) extract.Hooks { return &hooks{f: f} },
 }
 
 func New() (*extract.Extractor, error) { return extract.New(spec) }
@@ -318,4 +320,87 @@ func (h *hooks) stringList(n *sitter.Node) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
+}
+
+// docstrings implements J37.
+func docstrings(f *extract.File) []definition.LineRange {
+	var ranges []definition.LineRange
+	for _, block := range f.Aux("docstring.block") {
+		var stmt *sitter.Node
+		for _, k := range f.Kids(&block) {
+			if k.Node.IsNamed() && k.Node.Kind() != "comment" {
+				n := k.Node
+				stmt = &n
+				break
+			}
+		}
+		if stmt == nil || stmt.Kind() != "expression_statement" || stmt.NamedChildCount() != 1 {
+			continue
+		}
+		expr := stmt.NamedChild(0)
+		if len(bytes.TrimSpace(f.Src[expr.EndByte():stmt.EndByte()])) != 0 {
+			continue
+		}
+		var stringsNodes []*sitter.Node
+		switch expr.Kind() {
+		case "string":
+			stringsNodes = append(stringsNodes, expr)
+		case "concatenated_string":
+			for _, k := range f.Kids(expr) {
+				if k.Node.Kind() == "string" {
+					n := k.Node
+					stringsNodes = append(stringsNodes, &n)
+				}
+			}
+		default:
+			continue
+		}
+		if len(stringsNodes) == 0 {
+			continue
+		}
+		summary := -1
+		valid := true
+		for _, n := range stringsNodes {
+			text := f.Text(n)
+			q := strings.IndexAny(text, "\"'")
+			if q < 0 || strings.Trim(text[:q], "rRuU") != "" {
+				valid = false
+				break
+			}
+			quote := text[q : q+1]
+			if strings.HasPrefix(text[q:], quote+quote+quote) {
+				quote += quote + quote
+			}
+			if !strings.HasSuffix(text, quote) || len(text) < q+2*len(quote) {
+				valid = false
+				break
+			}
+			content := text[q+len(quote) : len(text)-len(quote)]
+			if summary < 0 {
+				if !strings.ContainsAny(text[:q], "rR") {
+					content = strings.ReplaceAll(content, "\\\n", " \n")
+					content = strings.ReplaceAll(content, "\\\r\n", " \r\n")
+				}
+				if i := strings.IndexFunc(content, func(r rune) bool { return !unicode.IsSpace(r) }); i >= 0 {
+					summary = int(n.StartPosition().Row) + 1 + strings.Count(text[:q+len(quote)+i], "\n")
+				}
+			}
+		}
+		if !valid || summary < 0 {
+			continue
+		}
+		last := stringsNodes[len(stringsNodes)-1]
+		end := int(last.EndPosition().Row) + 1
+		lineEnd := int(last.EndByte())
+		for lineEnd < len(f.Src) && f.Src[lineEnd] != '\n' {
+			lineEnd++
+		}
+		if len(bytes.TrimSpace(f.Src[last.EndByte():lineEnd])) != 0 {
+			end--
+		}
+		if start := summary + 1; end-start+1 >= 2 {
+			ranges = append(ranges, definition.LineRange{Start: start, End: end})
+		}
+	}
+	return ranges
 }
