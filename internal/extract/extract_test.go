@@ -78,7 +78,7 @@ func extract(t *testing.T, query, src string) []definition.Definition {
 func summary(defs []definition.Definition) string {
 	var b strings.Builder
 	for _, d := range defs {
-		fmt.Fprintf(&b, "%d-%d %s %s %s\n", d.StartLine, d.EndLine, d.Kind, d.QualifiedName(), d.Subkind)
+		fmt.Fprintf(&b, "%d/%d-%d %s %s %s\n", d.DocStartLine, d.StartLine, d.EndLine, d.Kind, d.QualifiedName(), d.Subkind)
 	}
 	return b.String()
 }
@@ -115,7 +115,7 @@ func TestEarlierPatternWins(t *testing.T) {
 (class_definition name: (identifier) @name) @definition.type
 `
 	defs := extract(t, q, "class Special: pass\nclass Plain: pass\n")
-	expect(t, defs, "1-1 constant Special ", "2-2 type Plain ")
+	expect(t, defs, "1/1-1 constant Special ", "2/2-2 type Plain ")
 }
 
 func TestWrappersChainInnerToOuter(t *testing.T) {
@@ -124,7 +124,7 @@ func TestWrappersChainInnerToOuter(t *testing.T) {
 (module (decorated_definition) @inner) @outer
 `
 	defs := extract(t, q, "x = 1\n@dec\ndef f(): pass\n")
-	expect(t, defs, "1-3 function f decorated_definition>module>")
+	expect(t, defs, "1/1-3 function f decorated_definition>module>")
 }
 
 func TestLocalsAndContainers(t *testing.T) {
@@ -139,19 +139,19 @@ def top():
 class Tail: pass
 `
 	expect(t, extract(t, baseQuery, src),
-		"1-6 type Outer ",
-		"2-4 function Outer.m ",
-		"5-6 type Outer.Inner ",
-		"6-6 function Outer.Inner.n ",
-		"7-8 function top ",
-		"9-9 type Tail ",
+		"1/1-6 type Outer ",
+		"2/2-4 function Outer.m ",
+		"5/5-6 type Outer.Inner ",
+		"6/6-6 function Outer.Inner.n ",
+		"7/7-8 function top ",
+		"9/9-9 type Tail ",
 	)
 }
 
 func TestDeadContainerHidesMembers(t *testing.T) {
 	q := baseQuery + "(expression_statement (assignment left: (identifier) @name) @definition.field)\n"
 	src := "class _:\n    a = 1\n    def m(self): pass\nclass Ok:\n    b = 2\n"
-	expect(t, extract(t, q, src), "4-5 type Ok ", "5-5 field Ok.b ")
+	expect(t, extract(t, q, src), "4/4-5 type Ok ", "5/5-5 field Ok.b ")
 }
 
 func TestDocComments(t *testing.T) {
@@ -173,20 +173,26 @@ class K:
     def m(self): pass
 `
 	expect(t, extract(t, baseQuery, src),
-		"1-3 function a ",
-		"7-7 function b ",
-		"9-9 function c ",
-		"10-12 function d ",
-		"13-13 function e ",
-		"14-16 type K ",
-		"15-16 function K.m ",
+		"1/3-3 function a ",
+		"7/7-7 function b ",
+		"9/9-9 function c ",
+		"10/10-12 function d ",
+		"13/13-13 function e ",
+		"14/14-16 type K ",
+		"15/16-16 function K.m ",
 	)
 }
 
 func TestLeadingSpansBlankLines(t *testing.T) {
 	q := "(comment) @comment\n(decorator) @leading\n(function_definition name: (identifier) @name) @definition.function\n"
-	expect(t, extract(t, q, "# doc\n@dec\n\ndef f(): pass\n"), "1-4 function f ")
-	expect(t, extract(t, q, "# doc\n\n@dec\ndef f(): pass\n"), "3-4 function f ")
+	expect(t, extract(t, q, "# doc\n@dec\n\ndef f(): pass\n"), "1/2-4 function f ")
+	expect(t, extract(t, q, "# doc\n\n@dec\ndef f(): pass\n"), "3/3-4 function f ")
+}
+
+func TestCommentBetweenLeadingDecorators(t *testing.T) {
+	q := baseQuery + "(decorator) @leading\n"
+	src := "# doc\n@first\n# between\n@second\ndef f(): pass\ndef g(): pass\n"
+	expect(t, extract(t, q, src), "1/2-5 function f ", "6/6-6 function g ")
 }
 
 func TestEndAtColumnZeroIsPreviousLine(t *testing.T) {
@@ -198,7 +204,7 @@ func TestEndAtColumnZeroIsPreviousLine(t *testing.T) {
 
 func TestUnderscoreAndMissingNamesDropped(t *testing.T) {
 	q := "(expression_statement (assignment left: (identifier) @name) @definition.variable)\n"
-	expect(t, extract(t, q, "_ = 1\nok = 2\n"), "2-2 variable ok ")
+	expect(t, extract(t, q, "_ = 1\nok = 2\n"), "2/2-2 variable ok ")
 }
 
 type reversedHooks struct{ f *File }
@@ -218,22 +224,22 @@ func TestSameLineOrderedByNamePosition(t *testing.T) {
 	e, err := New(&Spec{
 		Language: "python",
 		Grammar:  tspy.Language(),
-		Query:    "(expression_statement (assignment left: (pattern_list) @definition.variable))\n",
+		Query:    "(expression_statement (assignment left: (pattern_list) @definition.variable))\n(comment) @comment\n",
 		NewHooks: func(f *File) Hooks { return &reversedHooks{f: f} },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	defs, err := e.Extract("a.py", []byte("c, a, b = 1, 2, 3\nz, y = 4, 5\n"))
+	defs, err := e.Extract("a.py", []byte("# doc\nc, a, b = 1, 2, 3\nz, y = 4, 5\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	for _, d := range defs {
-		got = append(got, fmt.Sprintf("%d:%s", d.StartLine, d.Name))
+		got = append(got, fmt.Sprintf("%d/%d:%s", d.DocStartLine, d.StartLine, d.Name))
 	}
-	if strings.Join(got, " ") != "1:c 1:a 1:b 2:z 2:y" {
+	if strings.Join(got, " ") != "1/2:c 1/2:a 1/2:b 3/3:z 3/3:y" {
 		t.Errorf("order = %v", got)
 	}
 }
@@ -287,7 +293,7 @@ func TestCapturesAndAux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(t, defs, "1-1 variable a extra=1")
+	expect(t, defs, "1/1-1 variable a extra=1")
 	if got := strings.Join((*all)[0].aux, ","); got != "print,len" {
 		t.Errorf("aux = %v", got)
 	}

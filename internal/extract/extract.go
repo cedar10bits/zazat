@@ -374,7 +374,7 @@ func (f *File) entry(m *Match, d Def, path string) (entry, bool) {
 			rng = &m.Wrappers[len(m.Wrappers)-1]
 		}
 	}
-	startRow := f.headRow(rng)
+	startRow, docRow := f.headRow(rng)
 	endPos := rng.EndPosition()
 	endRow := endPos.Row
 	if endPos.Column == 0 && endRow > rng.StartPosition().Row {
@@ -394,30 +394,33 @@ func (f *File) entry(m *Match, d Def, path string) (entry, bool) {
 			Path:                 path,
 			StartLine:            int(startRow) + 1,
 			EndLine:              int(endRow) + 1,
+			DocStartLine:         int(docRow) + 1,
 		},
 		nameByte: d.Name.StartByte(),
 	}, true
 }
 
 // headRow implements J16.
-func (f *File) headRow(rng *sitter.Node) uint {
+func (f *File) headRow(rng *sitter.Node) (declRow, docRow uint) {
 	start, pos := rng.StartByte(), rng.StartPosition()
+	declRow = pos.Row
 	for {
 		c := preceding(f.comments, start)
 		l := preceding(f.leading, start)
 		switch {
 		case l != nil && (c == nil || l.EndByte() > c.EndByte()):
 			if !blank(f.Src[l.EndByte():start], -1) {
-				return pos.Row
+				return declRow, pos.Row
 			}
 			start, pos = l.StartByte(), l.StartPosition()
+			declRow = pos.Row
 		case c != nil:
 			if !blank(f.Src[c.EndByte():start], 1) || !startsOwnLine(f.Src, c.StartByte()) || c.StartPosition().Column != pos.Column {
-				return pos.Row
+				return declRow, pos.Row
 			}
 			start, pos = c.StartByte(), c.StartPosition()
 		default:
-			return pos.Row
+			return declRow, pos.Row
 		}
 	}
 }

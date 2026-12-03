@@ -1,4 +1,4 @@
-{"kind":"variable","subkind":"assignment","name":"__all__","container":null,"qualified_name":"__all__","signature":"__all__","exported":true,"language":"python","path":"all_dynamic.py","start_line":1,"end_line":1}
-{"kind":"function","subkind":"function","name":"a","container":null,"qualified_name":"a","signature":"def a()","exported":true,"language":"python","path":"all_dynamic.py","start_line":4,"end_line":5}
-{"kind":"function","subkind":"function","name":"b","container":null,"qualified_name":"b","signature":"def b()","exported":true,"language":"python","path":"all_dynamic.py","start_line":8,"end_line":9}
-{"kind":"function","subkind":"function","name":"_c","container":null,"qualified_name":"_c","signature":"def _c()","exported":false,"language":"python","path":"all_dynamic.py","start_line":12,"end_line":13}
+{"kind":"variable","subkind":"assignment","name":"__all__","container":null,"qualified_name":"__all__","signature":"__all__","exported":true,"language":"python","path":"all_dynamic.py","start_line":1,"end_line":1,"doc_start_line":1}
+{"kind":"function","subkind":"function","name":"a","container":null,"qualified_name":"a","signature":"def a()","exported":true,"language":"python","path":"all_dynamic.py","start_line":4,"end_line":5,"doc_start_line":4}
+{"kind":"function","subkind":"function","name":"b","container":null,"qualified_name":"b","signature":"def b()","exported":true,"language":"python","path":"all_dynamic.py","start_line":8,"end_line":9,"doc_start_line":8}
+{"kind":"function","subkind":"function","name":"_c","container":null,"qualified_name":"_c","signature":"def _c()","exported":false,"language":"python","path":"all_dynamic.py","start_line":12,"end_line":13,"doc_start_line":12}

@@ -54,6 +54,8 @@ type Definition struct {
 	Path                 string
 	StartLine            int
 	EndLine              int
+	// DocStartLine is StartLine extended back over the leading doc comment, if any.
+	DocStartLine int
 }
 
 func (d Definition) QualifiedName() string {

@@ -47,6 +47,24 @@ func TestEndLineExcludesTrailingNewlineColumn(t *testing.T) {
 	}
 }
 
+func TestDeclarationAndDocStarts(t *testing.T) {
+	e := newExtractor(t)
+	src := "package p\n// Config doc.\n//go:generate echo\ntype Config struct {\n\t// Name doc.\n\tName string\n}\n// Group doc.\nconst (\n\tA = 1\n)\n"
+	defs, err := e.Extract("a.go", []byte(src))
+	if err != nil || len(defs) != 3 {
+		t.Fatalf("defs=%v err=%v", defs, err)
+	}
+	for i, want := range []struct {
+		name       string
+		start, doc int
+	}{{"Config", 4, 2}, {"Name", 6, 5}, {"A", 10, 10}} {
+		d := defs[i]
+		if d.Name != want.name || d.StartLine != want.start || d.DocStartLine != want.doc {
+			t.Errorf("definition %d = %+v, want %+v", i, d, want)
+		}
+	}
+}
+
 func TestSyntaxError(t *testing.T) {
 	e := newExtractor(t)
 	src := "package a\n\nfunc Before() {}\n\nfunc Broken( {\n\nfunc After() {}\n"

@@ -26,6 +26,7 @@ type golden struct {
 	Path          string  `json:"path"`
 	StartLine     int     `json:"start_line"`
 	EndLine       int     `json:"end_line"`
+	DocStartLine  int     `json:"doc_start_line"`
 }
 
 func Serialize(t *testing.T, defs []definition.Definition) string {
@@ -42,7 +43,7 @@ func Serialize(t *testing.T, defs []definition.Definition) string {
 			QualifiedName: d.QualifiedName(), Signature: d.Signature,
 			DeclaredType: d.DeclaredType, Exported: d.Exported,
 			Language: d.Language, Path: d.Path,
-			StartLine: d.StartLine, EndLine: d.EndLine,
+			StartLine: d.StartLine, EndLine: d.EndLine, DocStartLine: d.DocStartLine,
 		}
 		if d.Container != "" {
 			c := d.Container
