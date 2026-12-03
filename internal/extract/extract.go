@@ -50,14 +50,15 @@ type Match struct {
 // Def is a definition produced by a hook. A nil Range means the outermost
 // wrapper (or the match node); an empty Container means Match.Container.
 type Def struct {
-	Name         *sitter.Node
-	Kind         definition.Kind
-	Subkind      string
-	Signature    string
-	DeclaredType string
-	Container    string
-	Exported     bool
-	Range        *sitter.Node
+	Name                 *sitter.Node
+	Kind                 definition.Kind
+	Subkind              string
+	Signature            string
+	DeclaredType         string
+	Container            string
+	ContainerInSignature bool
+	Exported             bool
+	Range                *sitter.Node
 }
 
 type role int
@@ -381,17 +382,18 @@ func (f *File) entry(m *Match, d Def, path string) (entry, bool) {
 	}
 	return entry{
 		def: definition.Definition{
-			Kind:         d.Kind,
-			Subkind:      d.Subkind,
-			Name:         name,
-			Container:    container,
-			Signature:    d.Signature,
-			DeclaredType: d.DeclaredType,
-			Exported:     d.Exported,
-			Language:     f.x.language,
-			Path:         path,
-			StartLine:    int(startRow) + 1,
-			EndLine:      int(endRow) + 1,
+			Kind:                 d.Kind,
+			Subkind:              d.Subkind,
+			Name:                 name,
+			Container:            container,
+			ContainerInSignature: d.ContainerInSignature,
+			Signature:            d.Signature,
+			DeclaredType:         d.DeclaredType,
+			Exported:             d.Exported,
+			Language:             f.x.language,
+			Path:                 path,
+			StartLine:            int(startRow) + 1,
+			EndLine:              int(endRow) + 1,
 		},
 		nameByte: d.Name.StartByte(),
 	}, true

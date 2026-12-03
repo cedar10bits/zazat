@@ -77,3 +77,23 @@ func TestEmptyFile(t *testing.T) {
 		t.Errorf("defs=%v err=%v", defs, err)
 	}
 }
+
+func TestContainerInSignature(t *testing.T) {
+	e := newExtractor(t)
+	defs, err := e.Extract("a.go", []byte("package a\ntype S struct { Field int }\ntype I interface { Read() }\ntype T[K any] struct{}\nfunc (s *S) Run() {}\nfunc (s (S)) Paren() {}\nfunc (t T[K]) Generic() {}\nfunc Free() {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, d := range defs {
+		found[d.Name] = true
+		if d.ContainerInSignature != (d.Name == "Run" || d.Name == "Paren" || d.Name == "Generic") {
+			t.Errorf("%s: ContainerInSignature = %v", d.Name, d.ContainerInSignature)
+		}
+	}
+	for _, name := range []string{"S", "Field", "I", "Read", "T", "Run", "Paren", "Generic", "Free"} {
+		if !found[name] {
+			t.Errorf("missing %s", name)
+		}
+	}
+}

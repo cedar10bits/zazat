@@ -41,17 +41,19 @@ func ParseKind(s string) (Kind, error) {
 // Definition is one source definition. An empty Container means no container
 // (null); an empty DeclaredType means the definition has no type annotation.
 type Definition struct {
-	Kind         Kind
-	Subkind      string
-	Name         string
-	Container    string
-	Signature    string
-	DeclaredType string
-	Exported     bool
-	Language     string
-	Path         string
-	StartLine    int
-	EndLine      int
+	Kind      Kind
+	Subkind   string
+	Name      string
+	Container string
+	// ContainerInSignature reports whether Signature identifies Container.
+	ContainerInSignature bool
+	Signature            string
+	DeclaredType         string
+	Exported             bool
+	Language             string
+	Path                 string
+	StartLine            int
+	EndLine              int
 }
 
 func (d Definition) QualifiedName() string {

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cedar10bits/zazat/internal/definition"
 )
 
 func project(t *testing.T, files map[string]string) string {
@@ -75,29 +77,95 @@ func TestOutputFormatAndOrder(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 	expectLines(t, stdout,
-		"a/b.go:3-3  function  B",
-		"a/z.go:2-2  function  Z",
-		"user.go:3-6  type  User",
-		"user.go:8-8  type  Admin",
-		"user.go:10-10  function  NewUser",
-		"user.go:12-12  method  User.Rename",
-		"user.go:14-14  method  User.id",
-		"user.go:16-16  method  Admin.Rename",
-		"user.go:18-18  constant  MaxUsers",
-		"user.go:20-20  variable  registry",
+		"a/b.go:3-3  func B()",
+		"a/z.go:2-2  func Z()",
+		"user.go:3-6  type User struct",
+		"user.go:8-8  type Admin struct",
+		"user.go:10-10  func NewUser() *User",
+		"user.go:12-12  func (u *User) Rename(n string) error",
+		"user.go:14-14  func (u User) id() int",
+		"user.go:16-16  func (a *Admin) Rename(n string) error",
+		"user.go:18-18  const MaxUsers = 10",
+		"user.go:20-20  var registry map[string]User",
 	)
 }
 
-func TestSignatureFlag(t *testing.T) {
-	root := project(t, map[string]string{"user.go": userSrc})
-	stdout, _, code := run(t, root, "-s", "--in", "User", "-k", "method")
-	if code != 0 {
-		t.Fatal(code)
+func TestFormatLine(t *testing.T) {
+	d := definition.Definition{Path: "u.py", StartLine: 3, EndLine: 5, Kind: definition.Method, Name: "run", Container: "Outer.Inner", Signature: "def run(self)"}
+	for _, tc := range []struct {
+		name   string
+		format lineFormat
+		want   string
+	}{
+		{"default", lineFormat{}, "u.py:3-5  [Outer.Inner] def run(self)"},
+		{"known", lineFormat{containerKnown: true}, "u.py:3-5  def run(self)"},
+		{"long", lineFormat{long: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run  def run(self)"},
+		{"no signature", lineFormat{noSignature: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run"},
+		{"both", lineFormat{long: true, noSignature: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatLine(d, tc.format); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
-	expectLines(t, stdout,
-		"user.go:12-12  method  User.Rename  func (u *User) Rename(n string) error",
-		"user.go:14-14  method  User.id  func (u User) id() int",
-	)
+	d.Container = ""
+	if got := formatLine(d, lineFormat{}); got != "u.py:3-5  def run(self)" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestOutputModes(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.go": "package p\ntype Reader interface { Read(p []byte) (int, error) }\nfunc helper() {}\n",
+		"b.py": "class Outer:\n    class Inner:\n        def run(self): pass\n",
+		"c.ts": "class User {\n  constructor(public id: number) {}\n}\nenum Color { Green = 2 }\n",
+	})
+	for _, tc := range []struct {
+		name       string
+		args, want []string
+	}{
+		{"default", []string{"-k", "type,method,function,field,constant"}, []string{
+			"a.go:2-2  type Reader interface", "a.go:2-2  [Reader] Read(p []byte) (int, error)", "a.go:3-3  func helper()",
+			"b.py:1-3  class Outer", "b.py:2-3  [Outer] class Inner", "b.py:3-3  [Outer.Inner] def run(self)",
+			"c.ts:1-3  class User", "c.ts:2-2  [User] constructor(public id: number)", "c.ts:2-2  [User] public id: number", "c.ts:4-4  enum Color", "c.ts:4-4  [Color] Green = 2",
+		}},
+		{"long", []string{"--long", "--in", "Outer.Inner"}, []string{"b.py:3-3  method  Outer.Inner.run  def run(self)"}},
+		{"no signature", []string{"--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3-3  method  Outer.Inner.run"}},
+		{"both", []string{"--long", "--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3-3  method  Outer.Inner.run"}},
+		{"filtered default", []string{"--in", "Outer.Inner"}, []string{"b.py:3-3  def run(self)"}},
+		{"qualified retains container", []string{"-Q", `^Outer\.Inner\.`}, []string{"b.py:3-3  [Outer.Inner] def run(self)"}},
+		{"field filtered", []string{"--in", "User", "-k", "field"}, []string{"c.ts:2-2  public id: number"}},
+		{"interface filtered", []string{"--in", "Reader"}, []string{"a.go:2-2  Read(p []byte) (int, error)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err, code := run(t, root, tc.args...)
+			if code != 0 || err != "" {
+				t.Fatalf("code=%d stderr=%q", code, err)
+			}
+			expectLines(t, out, tc.want...)
+		})
+	}
+}
+
+func TestGoContainerOutput(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\ntype Reader interface { Read() }\ntype User struct { Name string }\nfunc (u User) Run() {}\n"})
+	for _, tc := range []struct {
+		name       string
+		args, want []string
+	}{
+		{"interface", []string{"-k", "method"}, []string{"a.go:2-2  [Reader] Read()", "a.go:4-4  func (u User) Run()"}},
+		{"field", []string{"-k", "field"}, []string{"a.go:3-3  [User] Name string"}},
+		{"method filtered", []string{"-k", "method", "--in", "User"}, []string{"a.go:4-4  func (u User) Run()"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err, code := run(t, root, tc.args...)
+			if code != 0 || err != "" {
+				t.Fatalf("code=%d stderr=%q", code, err)
+			}
+			expectLines(t, out, tc.want...)
+		})
+	}
 }
 
 func TestFilters(t *testing.T) {
@@ -121,7 +189,7 @@ func TestFilters(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			stdout, stderr, code := run(t, root, c.args...)
+			stdout, stderr, code := run(t, root, append([]string{"--no-signature"}, c.args...)...)
 			wantCode := 0
 			if c.want == nil {
 				wantCode = 1
@@ -174,7 +242,7 @@ func TestFieldSelectionAcrossLanguages(t *testing.T) {
 				{"in method", []string{"--in", "User", "-k", "method"}, false, false, true, true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					out, stderr, code := run(t, root, tc.args...)
+					out, stderr, code := run(t, root, append([]string{"--no-signature"}, tc.args...)...)
 					if code != 0 || stderr != "" {
 						t.Fatalf("code=%d stderr=%q", code, stderr)
 					}
@@ -214,7 +282,7 @@ func TestLimit(t *testing.T) {
 	}
 	root := project(t, map[string]string{"a.go": b.String()})
 
-	stdout, stderr, code := run(t, root, "--limit", "2")
+	stdout, stderr, code := run(t, root, "--no-signature", "--limit", "2")
 	if code != 0 {
 		t.Errorf("code = %d", code)
 	}
@@ -225,11 +293,11 @@ func TestLimit(t *testing.T) {
 		t.Errorf("notice = %q", stderr)
 	}
 
-	stdout, stderr, _ = run(t, root, "--no-limit")
+	stdout, stderr, _ = run(t, root, "--no-signature", "--no-limit")
 	if len(lines(stdout)) != 5 || stderr != "" {
 		t.Errorf("no-limit: %d lines, stderr=%q", len(lines(stdout)), stderr)
 	}
-	stdout, stderr, _ = run(t, root, "--limit", "5")
+	stdout, stderr, _ = run(t, root, "--no-signature", "--limit", "5")
 	if len(lines(stdout)) != 5 || stderr != "" {
 		t.Errorf("limit == count: %d lines, stderr=%q", len(lines(stdout)), stderr)
 	}
@@ -323,7 +391,7 @@ func TestPathsRelativeToCwd(t *testing.T) {
 		"other/b.go": "package b\nfunc B() {}\n",
 	})
 	cwd := filepath.Join(root, "proj")
-	stdout, _, _ := run(t, cwd, ".", "../other", "a.go")
+	stdout, _, _ := run(t, cwd, "--no-signature", ".", "../other", "a.go")
 	expectLines(t, stdout, filepath.ToSlash(filepath.Join(root, "other", "b.go"))+":2-2  function  B", "a.go:2-2  function  A")
 }
 
@@ -355,16 +423,16 @@ func TestPathsOutsideCwdAreAbsolute(t *testing.T) {
 	cwd := filepath.Join(root, "proj")
 	abs := func(p string) string { return filepath.ToSlash(filepath.Join(root, p)) }
 
-	stdout, _, _ := run(t, cwd, abs("other"))
+	stdout, _, _ := run(t, cwd, "--no-signature", abs("other"))
 	expectLines(t, stdout, abs("other/b.go")+":2-2  function  B", abs("other/deep/c.go")+":2-2  function  C")
 
-	stdout, _, _ = run(t, cwd, cwd)
+	stdout, _, _ = run(t, cwd, "--no-signature", cwd)
 	expectLines(t, stdout, "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
 
-	stdout, _, _ = run(t, cwd, ".")
+	stdout, _, _ = run(t, cwd, "--no-signature", ".")
 	expectLines(t, stdout, "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
 
-	stdout, _, _ = run(t, cwd, "sub", abs("other/b.go"), "a.go")
+	stdout, _, _ = run(t, cwd, "--no-signature", "sub", abs("other/b.go"), "a.go")
 	expectLines(t, stdout, abs("other/b.go")+":2-2  function  B", "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
 }
 
@@ -377,14 +445,14 @@ func TestSymlinkArgument(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "other"), filepath.Join(cwd, "link")); err != nil {
 		t.Skip("symlink unsupported:", err)
 	}
-	stdout, _, _ := run(t, cwd, "link")
+	stdout, _, _ := run(t, cwd, "--no-signature", "link")
 	expectLines(t, stdout, "link/b.go:2-2  function  B")
 
 	outside := t.TempDir()
 	if err := os.Symlink(filepath.Join(root, "other", "b.go"), filepath.Join(outside, "ln.go")); err != nil {
 		t.Skip("symlink unsupported:", err)
 	}
-	stdout, _, _ = run(t, cwd, filepath.Join(outside, "ln.go"))
+	stdout, _, _ = run(t, cwd, "--no-signature", filepath.Join(outside, "ln.go"))
 	expectLines(t, stdout, filepath.ToSlash(filepath.Join(outside, "ln.go"))+":2-2  function  B")
 }
 
@@ -397,9 +465,9 @@ func TestGitignoreHiddenAndExplicit(t *testing.T) {
 		".git/HEAD":     "",
 		".dot/inner.go": "package a\nfunc Inner() {}\n",
 	})
-	stdout, _, _ := run(t, root)
+	stdout, _, _ := run(t, root, "--no-signature")
 	expectLines(t, stdout, "main.go:2-2  function  Main")
-	stdout, _, _ = run(t, root, "gen.go", ".hidden.go")
+	stdout, _, _ = run(t, root, "--no-signature", "gen.go", ".hidden.go")
 	expectLines(t, stdout, ".hidden.go:2-2  function  Hidden", "gen.go:2-2  function  Gen")
 }
 
@@ -407,7 +475,7 @@ func TestSyntaxErrorWarning(t *testing.T) {
 	good := "package a\nfunc Good() {}\n"
 	bad := "package a\n\nfunc Before() {}\n\nfunc Broken( {\n"
 	root := project(t, map[string]string{"good.go": good, "bad.go": bad})
-	stdout, stderr, code := run(t, root)
+	stdout, stderr, code := run(t, root, "--no-signature")
 	if code != 0 {
 		t.Errorf("code = %d", code)
 	}
@@ -423,7 +491,7 @@ func TestSyntaxErrorWarning(t *testing.T) {
 		files[n+".go"] = bad
 	}
 	root = project(t, files)
-	_, stderr, code = run(t, root)
+	_, stderr, code = run(t, root, "--no-signature")
 	want := "zazat: warning: syntax errors in 5 files; results may be incomplete: e1.go, e2.go, e3.go (+2 more)\n"
 	if code != 0 || stderr != want {
 		t.Errorf("code=%d stderr=%q, want %q", code, stderr, want)
@@ -524,7 +592,7 @@ func TestUnreadableFile(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, "locked.go"), 0); err != nil {
 		t.Fatal(err)
 	}
-	stdout, stderr, code := run(t, root)
+	stdout, stderr, code := run(t, root, "--no-signature")
 	expectLines(t, stdout, "ok.go:2-2  function  Ok")
 	if code != 2 || !strings.Contains(stderr, "locked.go") {
 		t.Errorf("code=%d stderr=%q", code, stderr)
@@ -548,7 +616,7 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "-s, --signature", "-i, --ignore-case", "--exported", "--lang", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "-i, --ignore-case", "--exported", "--lang", "Container is omitted if absent or known from --in or the signature.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}
@@ -558,7 +626,7 @@ func TestHelp(t *testing.T) {
 
 func TestUnknownFlagsAndNoShortForms(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
-	for _, args := range [][]string{{"--bogus"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--json"}} {
+	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--json"}} {
 		stdout, stderr, code := run(t, root, args...)
 		if code != 2 || stdout != "" || stderr == "" {
 			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
@@ -607,7 +675,7 @@ var mixedFiles = map[string]string{
 
 func TestMixedLanguages(t *testing.T) {
 	root := project(t, mixedFiles)
-	stdout, stderr, code := run(t, root)
+	stdout, stderr, code := run(t, root, "--no-signature")
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
@@ -648,7 +716,7 @@ func TestLangFilter(t *testing.T) {
 		{[]string{"--lang", "js", "--lang", "go"}, append(append([]string{}, goOnly...), javascript...)},
 	}
 	for _, c := range cases {
-		stdout, stderr, code := run(t, root, c.args...)
+		stdout, stderr, code := run(t, root, append([]string{"--no-signature"}, c.args...)...)
 		if code != 0 || stderr != "" {
 			t.Errorf("%v: code=%d stderr=%q", c.args, code, stderr)
 		}
@@ -669,12 +737,12 @@ func TestLangValidation(t *testing.T) {
 
 func TestExplicitFileOfUnselectedLanguageIsSkipped(t *testing.T) {
 	root := project(t, mixedFiles)
-	stdout, stderr, code := run(t, root, "--lang", "go", "b.py", "a.go")
+	stdout, stderr, code := run(t, root, "--no-signature", "--lang", "go", "b.py", "a.go")
 	if code != 0 || stderr != "" {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
 	expectLines(t, stdout, "a.go:2-2  function  GoFunc")
-	stdout, stderr, code = run(t, root, "--lang", "go", "b.py")
+	stdout, stderr, code = run(t, root, "--no-signature", "--lang", "go", "b.py")
 	if code != 1 || stdout != "" || stderr != "" {
 		t.Errorf("only unselected: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -697,7 +765,7 @@ func TestSyntaxErrorWarningAcrossLanguages(t *testing.T) {
 		"bad.ts": "function before() {}\n\nfunction broken( {\n",
 		"jsx.ts": "const v = () => <div />;\n",
 	})
-	stdout, stderr, code := run(t, root)
+	stdout, stderr, code := run(t, root, "--no-signature")
 	if code != 0 {
 		t.Errorf("code = %d", code)
 	}

@@ -143,7 +143,8 @@ Usage: zazat [PATH...] [OPTIONS]
 
 PATH is a file or directory (default "."). Directories are walked
 recursively and follow .gitignore. Output is one definition per line:
-  path:start-end  kind  qualified_name
+  path:start-end  [container] signature
+Container is omitted if absent or known from --in or the signature.
 
 Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
@@ -151,7 +152,8 @@ Options:
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
-  -s, --signature        append the signature to each line
+      --long             include kind and qualified name with the signature
+      --no-signature     show kind and qualified name without the signature
   -i, --ignore-case      make --name and -Q case-insensitive
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
@@ -161,7 +163,7 @@ Options:
 
 Examples:
   zazat src/                           list definitions under src/
-  zazat --in User -k method -s         methods of type User, with signatures
+  zazat --in User -k method            methods of type User
   zazat -k function --name '^Parse' .  functions whose name starts with Parse
 `
 }
@@ -175,7 +177,8 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
 	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
-	sig := fs.BoolP("signature", "s", false, "append the signature to each line")
+	long := fs.Bool("long", false, "include kind and qualified name with the signature")
+	noSignature := fs.Bool("no-signature", false, "show kind and qualified name without the signature")
 	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name and -Q case-insensitive")
 	exported := fs.Bool("exported", false, "only exported definitions")
 	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
@@ -273,11 +276,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	}
 	out := bufio.NewWriter(stdout)
 	for _, d := range defs {
-		fmt.Fprintf(out, "%s:%d-%d  %s  %s", d.Path, d.StartLine, d.EndLine, d.Kind, d.QualifiedName())
-		if *sig {
-			fmt.Fprintf(out, "  %s", d.Signature)
-		}
-		out.WriteByte('\n')
+		fmt.Fprintln(out, formatLine(d, lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != ""}))
 	}
 	if err := out.Flush(); err != nil {
 		return fail("write: %v", err)
@@ -315,6 +314,24 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+type lineFormat struct {
+	long, noSignature, containerKnown bool
+}
+
+func formatLine(d definition.Definition, format lineFormat) string {
+	location := fmt.Sprintf("%s:%d-%d", d.Path, d.StartLine, d.EndLine)
+	if format.noSignature {
+		return fmt.Sprintf("%s  %s  %s", location, d.Kind, d.QualifiedName())
+	}
+	if format.long {
+		return fmt.Sprintf("%s  %s  %s  %s", location, d.Kind, d.QualifiedName(), d.Signature)
+	}
+	if d.Container != "" && !format.containerKnown && !d.ContainerInSignature {
+		return fmt.Sprintf("%s  [%s] %s", location, d.Container, d.Signature)
+	}
+	return location + "  " + d.Signature
 }
 
 func displayError(cwd string, err error) string {

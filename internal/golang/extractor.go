@@ -95,6 +95,7 @@ func (h *hooks) method(m *extract.Match) []extract.Def {
 	}
 	d := h.def(m.Name, definition.Method, "method", h.head(m.Node), "", nil)
 	d.Container = container
+	d.ContainerInSignature = true
 	return []extract.Def{d}
 }
 
