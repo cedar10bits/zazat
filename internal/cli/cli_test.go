@@ -246,7 +246,7 @@ func TestBodyLimit(t *testing.T) {
 			fmt.Sprintf(notice, 3)},
 		{"unlimited", []string{"large.go", "--no-limit"}, 1002, "\n1002\t}\n\nlarge.go:1003-1003  func Tail()\n1003\tfunc Tail() {}\n", ""},
 		{"definition limit", []string{"large.go", "--limit", "1", "-k", "function"}, 1000, "\n1001\t\n",
-			"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name\n" + fmt.Sprintf(notice, 1)},
+			"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit\n" + fmt.Sprintf(notice, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, stderr, code := run(t, root, append([]string{"--numbered-body"}, tc.args...)...)
@@ -427,7 +427,7 @@ func TestLimitNoticeWithFilters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stderr, code := run(t, root, append(tc.args, "--limit", "1")...)
-			if code != 0 || !strings.HasSuffix(stderr, "; narrow with PATH, --kind or --name\n") || strings.Count(stderr, "\n") != 1 {
+			if code != 0 || !strings.HasSuffix(stderr, "; narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit\n") || strings.Count(stderr, "\n") != 1 {
 				t.Errorf("code=%d notice=%q", code, stderr)
 			}
 		})
@@ -728,7 +728,7 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "Container is omitted if absent or known from --in or the signature.", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10 lines per definition, 1000 lines max;", "(default 200; 50 with --grep)", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent or known from --in or the signature.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}

@@ -31,6 +31,8 @@ import (
 
 const defaultLimit = 200
 const defaultBodyLimit = 1000
+const defaultMatchLimit = 10
+const defaultGrepLimit = 50
 
 type extractor interface {
 	definition.Extractor
@@ -112,6 +114,7 @@ type options struct {
 	name      *regexp.Regexp
 	qualified *regexp.Regexp
 	sig       *regexp.Regexp
+	grep      *regexp.Regexp
 	in        string
 	exported  bool
 	body      bool
@@ -171,19 +174,22 @@ Options:
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
       --long             include kind and qualified name with the signature
       --no-signature     show kind and qualified name without the signature
-  -i, --ignore-case      make --name, -Q and --sig case-insensitive
+  -i, --ignore-case      make --name, -Q, --sig and --grep case-insensitive
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
       --doc              start ranges at the leading doc comment and print docstrings in full
       --body             print each definition's source below its line (` + strconv.Itoa(defaultBodyLimit) + ` lines max)
       --numbered-body    print each definition's source with line numbers (implies --body)
-      --limit N          maximum number of definitions, 1 or more (default 200)
-      --no-limit         remove the definition and body limits
+      --grep REGEX       print matching source lines, numbered, under their innermost definition
+                         (` + strconv.Itoa(defaultMatchLimit) + ` lines per definition, ` + strconv.Itoa(defaultBodyLimit) + ` lines max; lines outside every listed definition are not printed)
+                         body flags are ignored with a notice
+      --limit N          maximum number of definitions, 1 or more (default ` + strconv.Itoa(defaultLimit) + `; ` + strconv.Itoa(defaultGrepLimit) + ` with --grep)
+      --no-limit         remove the definition, body and matching-line limits
   -h, --help             show this help
 
 Examples:
   zazat cli.go:120 --body                    definition containing line 120
-  zazat src/                                  list definitions under src/
+  zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines
   zazat --in User -k method                   methods of type User
   zazat -k function --name '^Parse' --body .  functions starting with Parse, with source
 `
@@ -199,19 +205,20 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	globs := fs.StringArrayP("glob", "g", nil, "path glob")
 	maxDepth := fs.Int("max-depth", -1, "maximum depth")
 	jsonOutput := fs.Bool("json", false, "JSON Lines")
+	grep := fs.String("grep", "", "regexp matched against source lines")
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
 	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
 	long := fs.Bool("long", false, "include kind and qualified name with the signature")
 	noSignature := fs.Bool("no-signature", false, "show kind and qualified name without the signature")
-	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name, -Q and --sig case-insensitive")
+	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name, -Q, --sig and --grep case-insensitive")
 	exported := fs.Bool("exported", false, "only exported definitions")
 	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
 	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
 	body := fs.Bool("body", false, "print each definition's source below its line")
 	numberedBody := fs.Bool("numbered-body", false, "print each definition's source with line numbers (implies --body)")
 	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
-	noLimit := fs.Bool("no-limit", false, "remove the definition and body limits")
+	noLimit := fs.Bool("no-limit", false, "remove the definition, body and matching-line limits")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -255,6 +262,14 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		return fail("%v", err)
 	}
 	opts := &options{in: *in, exported: *exported, body: *body || *numberedBody}
+	grepBodyNotice := false
+	if fs.Changed("grep") {
+		if *grep == "" {
+			return fail("--grep requires a non-empty regexp")
+		}
+		grepBodyNotice = opts.body
+		opts.body = false
+	}
 	if len(*kinds) > 0 {
 		opts.kinds = map[definition.Kind]bool{}
 		for _, s := range *kinds {
@@ -283,6 +298,13 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	}
 	if opts.qualified, err = compile("--qualified", *qualified, *ignoreCase); err != nil {
 		return fail("%v", err)
+	}
+
+	if opts.grep, err = compile("--grep", *grep, *ignoreCase); err != nil {
+		return fail("%v", err)
+	}
+	if opts.grep != nil && !fs.Changed("limit") {
+		*limit = defaultGrepLimit
 	}
 
 	plan, argErrs := walk.Prepare(cwd, fs.Args(), supported)
@@ -317,24 +339,37 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	}
 	out := bufio.NewWriter(stdout)
 	format := lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}
-	cut := 0
-	if *jsonOutput {
-		cut = writeJSON(out, defs, format, res.sources, *noLimit)
-	} else {
+	cut, capped := 0, 0
+	switch {
+	case *jsonOutput:
+		cut, capped = writeJSON(out, defs, format, res.sources, *noLimit)
+	case opts.grep != nil:
+		cut, capped = writeMatches(out, defs, format, *noLimit)
+	default:
 		cut = writeDefinitions(out, defs, format, res.sources, *noLimit)
 	}
 	if err := out.Flush(); err != nil {
 		return fail("write: %v", err)
 	}
+	if grepBodyNotice {
+		fmt.Fprintln(stderr, "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies")
+	}
 
 	if total > len(defs) {
-		notice := "zazat: showing %d of %d definitions (%d omitted); narrow with PATH, --kind or --name"
+		notice := "zazat: showing %d of %d definitions (%d omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit"
 		if !fs.Changed("kind") && !fs.Changed("in") {
 			notice += " (fields need -k field)"
 		}
 		fmt.Fprintf(stderr, notice+"\n", len(defs), total, total-len(defs))
 	}
-	if cut > 0 {
+	if capped > 0 {
+		fmt.Fprintf(stderr, "zazat: matching lines cut at %d per definition; %d definitions shown without all matching lines; use a narrower --grep, PATH:LINE --body for a whole definition, or --no-limit\n", defaultMatchLimit, capped)
+	}
+	switch {
+	case cut == 0:
+	case opts.grep != nil:
+		fmt.Fprintf(stderr, "zazat: matching lines cut at %d lines; %d definitions shown without all matching lines; narrow with PATH, --kind, --name or --grep, or use --no-limit\n", defaultBodyLimit, cut)
+	default:
 		fmt.Fprintf(stderr, "zazat: bodies cut at %d lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n", defaultBodyLimit, cut)
 	}
 	if n := len(res.syntax); n > 0 {
@@ -444,7 +479,7 @@ func bodyLines(d definition.Definition, format lineFormat, source [][]byte) []bo
 	return lines
 }
 
-func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFormat, sources map[string][]byte, noLimit bool) int {
+func writeDefinitions(out io.Writer, defs []result, format lineFormat, sources map[string][]byte, noLimit bool) int {
 	var path string
 	var sourceLines [][]byte
 	var previousStart, previousEnd int
@@ -453,7 +488,7 @@ func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFo
 		if sources != nil && i > 0 {
 			fmt.Fprintln(out)
 		}
-		fmt.Fprintln(out, formatLine(d, format))
+		fmt.Fprintln(out, formatLine(d.Definition, format))
 		if sources == nil {
 			continue
 		}
@@ -462,12 +497,12 @@ func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFo
 			sourceLines = bytes.Split(sources[path], []byte("\n"))
 			previousStart, previousEnd = 0, 0
 		}
-		start, end := format.startLine(d), d.EndLine
+		start, end := format.startLine(d.Definition), d.EndLine
 		if start >= previousStart && end <= previousEnd {
 			continue
 		}
 		printedEnd := start - 1
-		for _, line := range bodyLines(d, format, sourceLines) {
+		for _, line := range bodyLines(d.Definition, format, sourceLines) {
 			if !noLimit && remaining == 0 {
 				cut++
 				break
@@ -489,27 +524,67 @@ func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFo
 	return cut
 }
 
-type jsonDefinition struct {
-	Kind          definition.Kind `json:"kind"`
-	Subkind       string          `json:"subkind"`
-	Name          string          `json:"name"`
-	Container     *string         `json:"container"`
-	QualifiedName string          `json:"qualified_name"`
-	Signature     *string         `json:"signature,omitempty"`
-	DeclaredType  string          `json:"declared_type,omitempty"`
-	Exported      bool            `json:"exported"`
-	Language      string          `json:"language"`
-	Path          string          `json:"path"`
-	StartLine     int             `json:"start_line"`
-	EndLine       int             `json:"end_line"`
-	DocStartLine  int             `json:"doc_start_line"`
-	Body          *string         `json:"body,omitempty"`
+func writeMatches(out io.Writer, defs []result, format lineFormat, noLimit bool) (cut, capped int) {
+	remaining := defaultBodyLimit
+	var shown *result
+	for i := range defs {
+		d := &defs[i]
+		fmt.Fprintln(out, formatLine(d.Definition, format))
+		// Equal extents receive identical matches, so one copy is enough.
+		if shown != nil && shown.Path == d.Path && shown.DocStartLine == d.DocStartLine && shown.EndLine == d.EndLine {
+			continue
+		}
+		shown = d
+		show := len(d.matches)
+		if !noLimit && show > defaultMatchLimit {
+			show = defaultMatchLimit
+		}
+		omitted := len(d.matches) - show
+		if !noLimit && show > remaining {
+			show = remaining
+			cut++
+			shown = nil
+		} else if omitted > 0 {
+			capped++
+		}
+		for _, m := range d.matches[:show] {
+			fmt.Fprintf(out, "%d\t%s\n", m.Line, m.Text)
+		}
+		remaining -= show
+		if omitted > 0 && shown != nil {
+			noun := "lines"
+			if omitted == 1 {
+				noun = "line"
+			}
+			fmt.Fprintf(out, "\t... %d more matching %s\n", omitted, noun)
+		}
+	}
+	return cut, capped
 }
 
-func writeJSON(out io.Writer, defs []definition.Definition, format lineFormat, sources map[string][]byte, noLimit bool) int {
+type jsonDefinition struct {
+	Kind           definition.Kind `json:"kind"`
+	Subkind        string          `json:"subkind"`
+	Name           string          `json:"name"`
+	Container      *string         `json:"container"`
+	QualifiedName  string          `json:"qualified_name"`
+	Signature      *string         `json:"signature,omitempty"`
+	DeclaredType   string          `json:"declared_type,omitempty"`
+	Exported       bool            `json:"exported"`
+	Language       string          `json:"language"`
+	Path           string          `json:"path"`
+	StartLine      int             `json:"start_line"`
+	EndLine        int             `json:"end_line"`
+	DocStartLine   int             `json:"doc_start_line"`
+	Body           *string         `json:"body,omitempty"`
+	Matches        []match         `json:"matches,omitempty"`
+	MatchesOmitted int             `json:"matches_omitted,omitempty"`
+}
+
+func writeJSON(out io.Writer, defs []result, format lineFormat, sources map[string][]byte, noLimit bool) (cut, capped int) {
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	remaining, cut := defaultBodyLimit, 0
+	remaining := defaultBodyLimit
 	var path string
 	var sourceLines [][]byte
 	for _, d := range defs {
@@ -526,7 +601,7 @@ func writeJSON(out io.Writer, defs []definition.Definition, format lineFormat, s
 				path = d.Path
 				sourceLines = bytes.Split(sources[path], []byte("\n"))
 			}
-			lines := bodyLines(d, format, sourceLines)
+			lines := bodyLines(d.Definition, format, sourceLines)
 			if noLimit || len(lines) <= remaining {
 				parts := make([]string, len(lines))
 				for i, line := range lines {
@@ -539,9 +614,25 @@ func writeJSON(out io.Writer, defs []definition.Definition, format lineFormat, s
 				cut++
 			}
 		}
+		matches := d.matches
+		omitted := 0
+		if !noLimit && len(matches) > defaultMatchLimit {
+			omitted = len(matches) - defaultMatchLimit
+			matches = matches[:defaultMatchLimit]
+		}
+		if n := len(matches); noLimit || n <= remaining {
+			j.Matches = matches
+			j.MatchesOmitted = omitted
+			remaining -= n
+			if omitted > 0 {
+				capped++
+			}
+		} else {
+			cut++
+		}
 		_ = enc.Encode(j)
 	}
-	return cut
+	return cut, capped
 }
 
 func displayError(cwd string, err error) string {
@@ -585,8 +676,19 @@ type lineRangeError struct {
 	line, count int
 }
 
+type match struct {
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+// result is a definition to print; matches is set only with --grep.
+type result struct {
+	definition.Definition
+	matches []match
+}
+
 type scanResult struct {
-	defs        []definition.Definition
+	defs        []result
 	syntax      []string
 	notices     []lineNotice
 	rangeErrors []lineRangeError
@@ -612,20 +714,7 @@ func selectEnclosing(defs []definition.Definition, ranges []definition.LineRange
 			rangeErrors = append(rangeErrors, lineRangeError{path, r.End, count})
 			continue
 		}
-		best := math.MaxInt
-		var indexes []int
-		for i, d := range defs {
-			if d.DocStartLine <= r.Start && d.EndLine >= r.End {
-				size := d.EndLine - d.DocStartLine
-				if size < best {
-					best = size
-					indexes = nil
-				}
-				if size == best {
-					indexes = append(indexes, i)
-				}
-			}
-		}
+		indexes := innermost(defs, r.Start, r.End)
 		if len(indexes) == 0 {
 			notices = append(notices, lineNotice{path, r})
 		}
@@ -640,6 +729,59 @@ func selectEnclosing(defs []definition.Definition, ranges []definition.LineRange
 		}
 	}
 	return out, notices, rangeErrors
+}
+
+// innermost returns the indexes of the smallest definitions whose
+// DocStartLine..EndLine covers lines start to end, including all ties.
+func innermost(defs []definition.Definition, start, end int) []int {
+	best := math.MaxInt
+	var indexes []int
+	for i, d := range defs {
+		if d.DocStartLine <= start && d.EndLine >= end {
+			size := d.EndLine - d.DocStartLine
+			if size < best {
+				best = size
+				indexes = nil
+			}
+			if size == best {
+				indexes = append(indexes, i)
+			}
+		}
+	}
+	return indexes
+}
+
+func matchLines(re *regexp.Regexp, src []byte) []match {
+	var matches []match
+	lines := bytes.Split(src, []byte("\n"))
+	if len(lines[len(lines)-1]) == 0 {
+		lines = lines[:len(lines)-1]
+	}
+	for i, line := range lines {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if re.Match(line) {
+			matches = append(matches, match{i + 1, string(line)})
+		}
+	}
+	return matches
+}
+
+// attribute assigns each matching line to its innermost definitions and
+// returns the definitions that received any.
+func attribute(defs []definition.Definition, matches []match) []result {
+	byDef := make([][]match, len(defs))
+	for _, m := range matches {
+		for _, i := range innermost(defs, m.Line, m.Line) {
+			byDef[i] = append(byDef[i], m)
+		}
+	}
+	var out []result
+	for i, d := range defs {
+		if byDef[i] != nil {
+			out = append(out, result{d, byDef[i]})
+		}
+	}
+	return out
 }
 
 // scan parses the plan's files on parallel workers and returns the matching
@@ -689,6 +831,14 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 					res.errs = append(res.errs, err)
 					continue
 				}
+				var matches []match
+				if opts.grep != nil {
+					matches = matchLines(opts.grep, src)
+					// Line-selected files are still parsed to report bad ranges and unenclosed lines.
+					if len(matches) == 0 && file.lines == nil {
+						continue
+					}
+				}
 				defs, err := ex.Extract(path, src)
 				switch {
 				case errors.Is(err, definition.ErrSyntax):
@@ -697,22 +847,26 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 					res.errs = append(res.errs, fmt.Errorf("%s: %w", path, err))
 					continue
 				}
-				before := len(res.defs)
 				var filtered []definition.Definition
 				for _, d := range defs {
 					if opts.match(d) {
 						filtered = append(filtered, d)
 					}
 				}
-				if file.lines == nil {
-					res.defs = append(res.defs, filtered...)
-				} else {
+				if file.lines != nil {
 					selected, notices, rangeErrors := selectEnclosing(filtered, file.lines, path, src)
-					res.defs = append(res.defs, selected...)
+					filtered = selected
 					res.notices = append(res.notices, notices...)
 					res.rangeErrors = append(res.rangeErrors, rangeErrors...)
 				}
-				if opts.body && len(res.defs) > before {
+				if opts.grep != nil {
+					res.defs = append(res.defs, attribute(filtered, matches)...)
+				} else {
+					for _, d := range filtered {
+						res.defs = append(res.defs, result{Definition: d})
+					}
+				}
+				if opts.body && len(filtered) > 0 {
 					if res.sources == nil {
 						res.sources = make(map[string][]byte)
 					}
