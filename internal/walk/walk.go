@@ -9,23 +9,32 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
+	"github.com/cedar10bits/zazat/internal/definition"
 )
 
 // ArgError describes a PATH argument that cannot be processed. Arg is its
-// cleaned absolute path.
+// cleaned absolute path. Input, set for an invalid line range, is the argument
+// as typed.
 type ArgError struct {
 	Arg     string
 	Missing bool
 	Err     error
+	Input   string
 }
 
 type root struct {
 	abs   string
 	isDir bool
+	lines []definition.LineRange
 }
+
+var lineSuffix = regexp.MustCompile(`^:(\d+)(?:-(\d+))?(?::.*)?$`)
 
 // Plan is a validated set of walk roots.
 type Plan struct {
@@ -42,32 +51,90 @@ func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan
 	}
 	var plan Plan
 	var errs []*ArgError
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, arg := range args {
-		abs := arg
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(cwd, abs)
-		}
-		abs = filepath.Clean(abs)
-		info, err := os.Stat(abs)
-		if err != nil {
-			errs = append(errs, &ArgError{Arg: abs, Missing: errors.Is(err, fs.ErrNotExist), Err: unwrapPathError(err)})
+		r, argErr := parseArg(cwd, arg, supported)
+		if argErr != nil {
+			errs = append(errs, argErr)
 			continue
 		}
-		if !info.IsDir() && !supported(abs) {
-			errs = append(errs, &ArgError{Arg: abs, Err: errors.New("unsupported file type")})
+		abs, lines, infoDir := r.abs, r.lines, r.isDir
+
+		if idx, ok := seen[abs]; ok {
+			if plan.roots[idx].lines != nil {
+				if lines == nil {
+					plan.roots[idx].lines = nil
+				} else {
+					plan.roots[idx].lines = append(plan.roots[idx].lines, lines...)
+				}
+			}
 			continue
 		}
-		if seen[abs] {
-			continue
-		}
-		seen[abs] = true
-		plan.roots = append(plan.roots, root{abs: abs, isDir: info.IsDir()})
+		seen[abs] = len(plan.roots)
+		plan.roots = append(plan.roots, root{abs: abs, isDir: infoDir, lines: lines})
 	}
 	if len(errs) > 0 {
 		return nil, errs
 	}
 	return &plan, nil
+}
+
+// rawAbsolute avoids filepath.Join collapsing x/.. across a symlink.
+func rawAbsolute(cwd, path string) string {
+	if !filepath.IsAbs(path) {
+		return cwd + string(filepath.Separator) + path
+	}
+	return path
+}
+
+func parseArg(cwd, arg string, supported func(string) bool) (root, *ArgError) {
+	raw := rawAbsolute(cwd, arg)
+	_, rawErr := os.Stat(raw)
+	abs := filepath.Clean(raw)
+	var lines []definition.LineRange
+	if rawErr != nil {
+		for i := len(arg) - 1; i >= 0; i-- {
+			if arg[i] != ':' {
+				continue
+			}
+			m := lineSuffix.FindStringSubmatch(arg[i:])
+			if m == nil {
+				continue
+			}
+			candidate := rawAbsolute(cwd, arg[:i])
+			st, e := os.Stat(candidate)
+			if e != nil {
+				continue
+			}
+			start, e1 := strconv.Atoi(m[1])
+			end := start
+			var e2 error
+			if m[2] != "" {
+				end, e2 = strconv.Atoi(m[2])
+			}
+			candidate = filepath.Clean(candidate)
+			if e1 != nil || e2 != nil || start < 1 || end < start {
+				return root{}, &ArgError{Arg: candidate, Input: arg, Err: errors.New("invalid line range")}
+			}
+			if st.IsDir() {
+				return root{}, &ArgError{Arg: candidate, Err: errors.New("lines can only be specified for files")}
+			}
+			abs = candidate
+			lines = []definition.LineRange{{Start: start, End: end}}
+			break
+		}
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return root{}, &ArgError{Arg: abs, Missing: errors.Is(err, fs.ErrNotExist), Err: unwrapPathError(err)}
+	}
+	if lines != nil && info.IsDir() {
+		return root{}, &ArgError{Arg: abs, Err: errors.New("lines can only be specified for files")}
+	}
+	if !info.IsDir() && !supported(abs) {
+		return root{}, &ArgError{Arg: abs, Err: errors.New("unsupported file type")}
+	}
+	return root{abs: abs, isDir: info.IsDir(), lines: lines}, nil
 }
 
 func unwrapPathError(err error) error {
@@ -152,26 +219,32 @@ func (f Filter) accepts(parts []string, dir bool) bool {
 	return included
 }
 
-// Walk calls emit once per distinct file that supported accepts, explicitly
-// named files included, in discovery order. Errors met while traversing are
-// returned after the walk completes; traversal continues past them.
-func (p *Plan) Walk(supported func(path string) bool, filter Filter, emit func(path string)) []error {
+// Walk calls emit once per distinct file that supported accepts, deferring
+// line-only files until traversal ends. Nil lines mean the whole file.
+// Traversal continues past errors and returns them.
+func (p *Plan) Walk(supported func(string) bool, filter Filter, emit func(string, []definition.LineRange)) []error {
 	var errs []error
 	emitted := map[string]bool{}
 	send := func(path string) {
 		if !emitted[path] {
 			emitted[path] = true
-			emit(path)
+			emit(path, nil)
 		}
 	}
 	for _, r := range p.roots {
-		if !r.isDir && supported(r.abs) {
+		if !r.isDir && r.lines == nil && supported(r.abs) {
 			send(r.abs)
 		}
 	}
 	for _, r := range p.roots {
 		if r.isDir {
 			errs = append(errs, walkDir(r.abs, supported, filter, send)...)
+		}
+	}
+	for _, r := range p.roots {
+		if !r.isDir && r.lines != nil && supported(r.abs) && !emitted[r.abs] {
+			emitted[r.abs] = true
+			emit(r.abs, r.lines)
 		}
 	}
 	return errs

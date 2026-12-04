@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -33,7 +35,7 @@ func TestTraversalOptionsAndSignature(t *testing.T) {
 		}
 	}
 	out, _, _ := run(t, root, "--help")
-	for _, want := range []string{"'!...' excludes", "1: direct children only", "--sig", "--json", "--no-limit with jq"} {
+	for _, want := range []string{"'!...' excludes", "1: direct children only", "--sig", "--json", "--no-limit with jq", "PATH[:LINE[-END]]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help missing %q", want)
 		}
@@ -89,6 +91,69 @@ func TestJSONBodyLimitSkipsLargeAndKeepsSmall(t *testing.T) {
 	}
 }
 
+func TestLineRangeSelection(t *testing.T) {
+	src := "// doc\nclass C {\n  x: number;\n  method() {\n    function local() {}\n  }\n}\nconst a = 1, b = 2;\n\n\n\n\n"
+	root := project(t, map[string]string{"sub/b.ts": src, "other.go": "package p\nfunc Other() {}\n"})
+	for _, tc := range []struct {
+		args         []string
+		want, absent string
+		code         int
+	}{
+		{[]string{"sub/b.ts:1"}, "class C", "method", 0},
+		{[]string{"sub/b.ts:3"}, "class C", "x:", 0},
+		{[]string{"sub/b.ts:5"}, "method()", "class C", 0},
+		{[]string{"sub/b.ts:5", "-k", "type"}, "class C", "method", 0},
+		{[]string{"sub/b.ts:5", "--in", "C"}, "method()", "class C", 0},
+		{[]string{"sub/b.ts:4-6"}, "method()", "class C", 0},
+		{[]string{"sub/b.ts:8"}, "const a", "", 0},
+		{[]string{"sub/b.ts:8"}, "const b", "", 0},
+		{[]string{"sub/b.ts:5", "-g", "!*"}, "method()", "", 0},
+		{[]string{"sub/b.ts:5", "--lang", "go"}, "", "method", 1},
+		{[]string{"sub/b.ts:1:import { x } from \"../../lib/x\";"}, "class C", "", 0},
+		{[]string{"sub/b.ts:foo:7"}, "no such file", "", 2},
+		{[]string{"sub/b.ts:0"}, "invalid line range", "", 2},
+		{[]string{"sub/b.ts:5-3"}, "invalid line range", "", 2},
+		{[]string{"sub:1"}, "lines can only be specified for files", "", 2},
+		{[]string{"sub/b.ts:5", "sub/b.ts"}, "class C", "", 0},
+		{[]string{"sub/b.ts:5", "sub"}, "class C", "", 0},
+	} {
+		out, err, code := run(t, root, tc.args...)
+		if code != tc.code || !strings.Contains(out+err, tc.want) || (tc.absent != "" && strings.Contains(out+err, tc.absent)) {
+			t.Errorf("%v: %d %q %q", tc.args, code, out, err)
+		}
+	}
+	out, _, code := run(t, root, "sub/b.ts:4", "sub/b.ts:5")
+	if code != 0 || strings.Count(out, "method()") != 1 {
+		t.Errorf("dedup %d %q", code, out)
+	}
+	_, err, code := run(t, root, "sub/b.ts:12", "sub/b.ts:9", "sub/b.ts:9")
+	want := "zazat: sub/b.ts:9: no enclosing definition\nzazat: sub/b.ts:12: no enclosing definition\n"
+	if code != 1 || err != want {
+		t.Errorf("notes %d %q", code, err)
+	}
+}
+
+func TestLinePathsAndFormats(t *testing.T) {
+	root := project(t, map[string]string{"a.ts": "function outer() {\n  return 1;\n}\n", "a.ts:7": "function literal() {}\n", "name:part.ts": "function colon() {}\n"})
+	for _, tc := range []struct {
+		args []string
+		want string
+		code int
+	}{
+		{[]string{"a.ts:7"}, "unsupported file type", 2},
+		{[]string{"name:part.ts:1:4"}, "function colon", 0},
+		{[]string{"a.ts:2: text", "--body"}, "return 1;", 0},
+		{[]string{"a.ts:2", "--json", "--body"}, `"body":"function outer() {\n  return 1;\n}"`, 0},
+		{[]string{"a.ts:200"}, "line out of range", 2},
+		{[]string{"missing.ts", "missing.ts"}, "to search by name", 2},
+	} {
+		out, err, code := run(t, root, tc.args...)
+		if code != tc.code || !strings.Contains(out+err, tc.want) {
+			t.Errorf("%v: %d %q %q", tc.args, code, out, err)
+		}
+	}
+}
+
 func TestJSONDeclaredType(t *testing.T) {
 	root := project(t, map[string]string{"a.ts": "class C {\n x: number;\n}\n"})
 	out, err, code := run(t, root, "--json", "-k", "field")
@@ -101,6 +166,53 @@ func TestJSONDeclaredType(t *testing.T) {
 	}
 }
 
+func TestRawLineSuffixAndCleanedPaths(t *testing.T) {
+	root := project(t, map[string]string{
+		"sub/b.go": "package p\n\n\nfunc B() {}\n", "sub/s.go": "package p\nfunc Wrong() {}\n",
+		"a.go": "package p\nfunc A() {}\n", "x.go": "package p\nfunc Right() {}\n",
+		"target/x.go": "package p\nfunc WrongSymlink() {}\n", "target/dir/placeholder": "",
+	})
+	if err := os.Symlink(filepath.Join(root, "target", "dir"), filepath.Join(root, "link")); err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct{ path, want, absent string }{
+		{"sub/b.go:4:see ../../s.go:2", "func B", "Wrong"},
+		{"sub/b.go:4:cd x/..:1", "func B", "lines can only"},
+		{"nodir/../a.go", "func A", ""},
+		{"a.go/", "func A", ""},
+		{"link/../x.go", "func Right", "WrongSymlink"},
+	} {
+		out, err, code := run(t, root, tc.path)
+		if code != 0 || !strings.Contains(out, tc.want) || (tc.absent != "" && strings.Contains(out+err, tc.absent)) {
+			t.Errorf("%s: %d %q %q", tc.path, code, out, err)
+		}
+	}
+}
+
+func TestLineErrorsContinueAndSort(t *testing.T) {
+	root := project(t, map[string]string{"a.py": "def f(): pass\n\n", "b.py": "def b(): pass\n"})
+	out, err, code := run(t, root, "a.py:1000", "a.py:900", "b.py:1")
+	if code != 2 || !strings.Contains(out, "def b") || !strings.Contains(err, "a.py:900: line out of range") || strings.Index(err, "a.py:900:") > strings.Index(err, "a.py:1000:") {
+		t.Errorf("%d %q %q", code, out, err)
+	}
+	out, err, code = run(t, root, "a.py:2", "b.py:1")
+	if code != 0 || !strings.Contains(out, "def b") || !strings.Contains(err, "no enclosing definition") {
+		t.Errorf("%d %q %q", code, out, err)
+	}
+}
+
+func TestDepthPerPathAndLineOverride(t *testing.T) {
+	root := project(t, map[string]string{"top.go": "package p\nfunc Top() {}\n", "sub/a.go": "package p\nfunc A() {}\n", "sub/deep/b.go": "package p\nfunc B() {}\n"})
+	out, err, code := run(t, root, ".", "sub", "--max-depth", "1")
+	if code != 0 || err != "" || !strings.Contains(out, "func Top") || !strings.Contains(out, "func A") || strings.Contains(out, "func B") {
+		t.Errorf("%d %q %q", code, out, err)
+	}
+	out, err, code = run(t, root, "sub/deep/b.go:2", "--max-depth", "0")
+	if code != 0 || err != "" || !strings.Contains(out, "func B") {
+		t.Errorf("%d %q %q", code, out, err)
+	}
+}
+
 func TestBodyCRRemoval(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package p\r\nfunc A() {\r\n println(1)\r\n}\r\n"})
 	for _, args := range [][]string{{"--body"}, {"--numbered-body"}, {"--json", "--body"}} {
@@ -108,5 +220,35 @@ func TestBodyCRRemoval(t *testing.T) {
 		if code != 0 || err != "" || strings.Contains(out, "\r") || strings.Contains(out, `\r`) || !strings.Contains(out, "println(1)") {
 			t.Errorf("%v: %d %q %q", args, code, out, err)
 		}
+	}
+}
+
+func TestRangeNoticesAndInvalidArgument(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\n" + strings.Repeat("\n", 20)})
+	_, err, code := run(t, root, "a.go:9-14", "a.go:9-10", "a.go:9", "a.go:9-14")
+	want := "zazat: a.go:9: no enclosing definition\nzazat: a.go:9-10: no enclosing definition\nzazat: a.go:9-14: no enclosing definition\n"
+	if code != 1 || err != want {
+		t.Fatalf("%d %q", code, err)
+	}
+	for _, arg := range []string{"a.go:0", "a.go:9-2:source"} {
+		_, err, code = run(t, root, arg)
+		if code != 2 || !strings.Contains(err, arg+": invalid line range") {
+			t.Errorf("%s: %d %q", arg, code, err)
+		}
+	}
+	out, _, _ := run(t, root, "--help")
+	if !strings.Contains(out, "append :LINE[-END]") {
+		t.Error(out)
+	}
+}
+
+func TestLinePathCleanedDirectory(t *testing.T) {
+	root := project(t, map[string]string{"target/dir/keep": "", "target/x.go": "package p\nfunc X() {}\n", "x.go/keep": ""})
+	if err := os.Symlink(filepath.Join(root, "target", "dir"), filepath.Join(root, "link")); err != nil {
+		t.Skip(err)
+	}
+	_, err, code := run(t, root, "link/../x.go:2")
+	if code != 2 || !strings.Contains(err, "lines can only be specified for files") {
+		t.Fatalf("%d %q", code, err)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/cedar10bits/zazat/internal/definition"
 )
 
 func TestGlobRules(t *testing.T) {
@@ -26,7 +28,7 @@ func TestGlobRules(t *testing.T) {
 			t.Fatal(errs)
 		}
 		var got []string
-		p.Walk(goOnly, f, func(path string) {
+		p.Walk(goOnly, f, func(path string, _ []definition.LineRange) {
 			rel, _ := filepath.Rel(root, path)
 			got = append(got, filepath.ToSlash(rel))
 		})
@@ -34,6 +36,33 @@ func TestGlobRules(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("%v: got %v want %v", tc.globs, got, tc.want)
 		}
+	}
+}
+
+func TestLinePathsAndStreaming(t *testing.T) {
+	root := repo(t, map[string]string{"a.go": "", "a.go:foo": "", "nested/b.go": ""})
+	p, errs := Prepare(root, []string{"a.go:foo:7:column", "a.go:2", "nested"}, goOnly)
+	if len(errs) == 0 || p != nil {
+		t.Fatal("unsupported colon prefix should fail")
+	}
+	p, errs = Prepare(root, []string{"a.go:2", "nested"}, goOnly)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	f, _ := NewFilter(-1, nil)
+	var got []string
+	p.Walk(goOnly, f, func(path string, lines []definition.LineRange) {
+		got = append(got, filepath.Base(path))
+		if filepath.Base(path) == "a.go" && (len(lines) != 1 || lines[0].Start != 2) {
+			t.Errorf("ranges %v", lines)
+		}
+	})
+	if strings.Join(got, ",") != "b.go,a.go" {
+		t.Errorf("deferred order %v", got)
+	}
+	_, errs = Prepare(root, []string{"missing.go", "missing.go"}, goOnly)
+	if len(errs) != 2 || !errs[0].Missing || !errs[1].Missing {
+		t.Errorf("missing errors %v", errs)
 	}
 }
 
@@ -48,7 +77,7 @@ func TestGlobMatchesDirectoryName(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	p.Walk(goOnly, filter, func(path string) {
+	p.Walk(goOnly, filter, func(path string, _ []definition.LineRange) {
 		rel, _ := filepath.Rel(root, path)
 		got = append(got, filepath.ToSlash(rel))
 	})

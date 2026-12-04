@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/cedar10bits/zazat/internal/definition"
 )
 
 func goOnly(p string) bool { return strings.HasSuffix(p, ".go") }
@@ -41,7 +43,7 @@ func collect(t *testing.T, cwd string, args ...string) []string {
 		t.Fatalf("Prepare: %v", errs)
 	}
 	var got []string
-	if werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string) {
+	if werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string, _ []definition.LineRange) {
 		rel, err := filepath.Rel(cwd, p)
 		if err != nil {
 			t.Fatal(err)
@@ -226,11 +228,32 @@ func TestUnreadableDirectoryIsReportedAndSkipped(t *testing.T) {
 		t.Fatal(errs)
 	}
 	var got []string
-	werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string) { got = append(got, filepath.Base(p)) })
+	werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string, _ []definition.LineRange) { got = append(got, filepath.Base(p)) })
 	if len(werrs) != 1 || !errors.Is(werrs[0], os.ErrPermission) {
 		t.Errorf("werrs = %v", werrs)
 	}
 	if len(got) != 1 || got[0] != "ok.go" {
 		t.Errorf("got = %v", got)
+	}
+}
+
+func TestFiltersAndLineArguments(t *testing.T) {
+	root := repo(t, map[string]string{"a.go": "package p", "a_test.go": "package p", "sub/b.go": "package p", "colon:part.go": "package p"})
+	filter, err := NewFilter(1, []string{"!.*", "!*_test.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, errs := Prepare(root, []string{".", "colon:part.go:2:4"}, goOnly)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var got []string
+	plan.Walk(goOnly, filter, func(p string, lines []definition.LineRange) { got = append(got, filepath.Base(p)) })
+	sort.Strings(got)
+	expect(t, got, "a.go", "colon:part.go")
+	for _, glob := range []string{"!", "[", "{a,b}"} {
+		if _, err := NewFilter(-1, []string{glob}); err == nil {
+			t.Errorf("accepted %q", glob)
+		}
 	}
 }

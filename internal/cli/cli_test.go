@@ -990,3 +990,23 @@ func TestContinuedDocstringBody(t *testing.T) {
 	}
 	expectLines(t, out, "a.py:1-5  def f()", "def f():", "    \"\"\"\\", "    Summary.", "    ... docstring lines 4-5 omitted (--doc)")
 }
+
+func TestLineSelectionAndJSON(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\n// T docs\ntype T struct {\n X int\n}\nfunc (t T) M() {\n println(1)\n}\n"})
+	for _, tc := range []struct {
+		args     []string
+		contains string
+		code     int
+	}{
+		{[]string{"a.go:4"}, "type T", 0},
+		{[]string{"a.go:7", "-k", "type"}, "no enclosing definition", 1},
+		{[]string{"a.go:7:5: text", "--json", "--body", "--sig", "M"}, `"body":"func (t T) M() {\n println(1)\n}"`, 0},
+		{[]string{"a.go:99"}, "line out of range", 2},
+		{[]string{"-k", ""}, `invalid kind ""`, 2},
+	} {
+		out, err, code := run(t, root, tc.args...)
+		if code != tc.code || !strings.Contains(out+err, tc.contains) {
+			t.Errorf("%v: code=%d output=%q error=%q", tc.args, code, out, err)
+		}
+	}
+}

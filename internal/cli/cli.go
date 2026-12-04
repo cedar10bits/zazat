@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -149,9 +150,10 @@ func (o *options) match(d definition.Definition) bool {
 func helpText() string {
 	return `zazat - list and search source definitions
 
-Usage: zazat [PATH...] [OPTIONS]
+Usage: zazat [PATH[:LINE[-END]]...] [OPTIONS]
 
-PATH is a file or directory (default "."). Directories are walked
+PATH is a file or directory (default "."); append :LINE[-END] to select a range.
+Directories are walked
 recursively and follow .gitignore. Output is one definition per line:
   path:start-end  [container] signature
 start is the declaration line (decorators included); --doc moves it to the doc comment.
@@ -180,6 +182,7 @@ Options:
   -h, --help             show this help
 
 Examples:
+  zazat cli.go:120 --body                    definition containing line 120
   zazat src/                                  list definitions under src/
   zazat --in User -k method                   methods of type User
   zazat -k function --name '^Parse' --body .  functions starting with Parse, with source
@@ -286,7 +289,11 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	if argErrs != nil {
 		missing := false
 		for _, e := range argErrs {
-			fmt.Fprintf(stderr, "zazat: %s: %v\n", displayPath(cwd, e.Arg), e.Err)
+			arg := displayPath(cwd, e.Arg)
+			if e.Input != "" {
+				arg = e.Input
+			}
+			fmt.Fprintf(stderr, "zazat: %s: %v\n", arg, e.Err)
 			missing = missing || e.Missing
 		}
 		if missing {
@@ -344,12 +351,40 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stderr, "zazat: warning: syntax errors in %d %s; results may be incomplete: %s%s\n", n, noun, strings.Join(shown, ", "), more)
 	}
+	sort.Slice(res.notices, func(i, j int) bool {
+		if res.notices[i].path != res.notices[j].path {
+			return res.notices[i].path < res.notices[j].path
+		}
+		if res.notices[i].lines.Start != res.notices[j].lines.Start {
+			return res.notices[i].lines.Start < res.notices[j].lines.Start
+		}
+		return res.notices[i].lines.End < res.notices[j].lines.End
+	})
+	for i, n := range res.notices {
+		if i == 0 || n != res.notices[i-1] {
+			location := fmt.Sprintf("%s:%d", n.path, n.lines.Start)
+			if n.lines.End != n.lines.Start {
+				location += fmt.Sprintf("-%d", n.lines.End)
+			}
+			fmt.Fprintf(stderr, "zazat: %s: no enclosing definition\n", location)
+		}
+	}
+	sort.Slice(res.rangeErrors, func(i, j int) bool {
+		if res.rangeErrors[i].path != res.rangeErrors[j].path {
+			return res.rangeErrors[i].path < res.rangeErrors[j].path
+		}
+		return res.rangeErrors[i].line < res.rangeErrors[j].line
+	})
+	for _, e := range res.rangeErrors {
+		fmt.Fprintf(stderr, "zazat: %s:%d: line out of range (file has %d lines)\n", e.path, e.line, e.count)
+	}
+	sort.Slice(res.errs, func(i, j int) bool { return displayError(cwd, res.errs[i]) < displayError(cwd, res.errs[j]) })
 	for _, e := range res.errs {
 		fmt.Fprintf(stderr, "zazat: %s\n", displayError(cwd, e))
 	}
 
 	switch {
-	case len(res.errs) > 0:
+	case len(res.errs) > 0 || len(res.rangeErrors) > 0:
 		return 2
 	case total == 0:
 		return 1
@@ -540,20 +575,80 @@ func compile(flag, pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-type scanResult struct {
-	defs    []definition.Definition
-	syntax  []string
-	errs    []error
-	sources map[string][]byte
+type lineNotice struct {
+	path  string
+	lines definition.LineRange
 }
 
-// scan parses every file of the plan on one extractor set per worker and
-// returns the definitions that pass the filters, in no particular order.
+type lineRangeError struct {
+	path        string
+	line, count int
+}
+
+type scanResult struct {
+	defs        []definition.Definition
+	syntax      []string
+	notices     []lineNotice
+	rangeErrors []lineRangeError
+	errs        []error
+	sources     map[string][]byte
+}
+
+type scanFile struct {
+	path  string
+	lines []definition.LineRange
+}
+
+func selectEnclosing(defs []definition.Definition, ranges []definition.LineRange, path string, src []byte) ([]definition.Definition, []lineNotice, []lineRangeError) {
+	selected := make([]bool, len(defs))
+	count := bytes.Count(src, []byte("\n"))
+	if len(src) > 0 && src[len(src)-1] != '\n' {
+		count++
+	}
+	var notices []lineNotice
+	var rangeErrors []lineRangeError
+	for _, r := range ranges {
+		if r.End > count {
+			rangeErrors = append(rangeErrors, lineRangeError{path, r.End, count})
+			continue
+		}
+		best := math.MaxInt
+		var indexes []int
+		for i, d := range defs {
+			if d.DocStartLine <= r.Start && d.EndLine >= r.End {
+				size := d.EndLine - d.DocStartLine
+				if size < best {
+					best = size
+					indexes = nil
+				}
+				if size == best {
+					indexes = append(indexes, i)
+				}
+			}
+		}
+		if len(indexes) == 0 {
+			notices = append(notices, lineNotice{path, r})
+		}
+		for _, i := range indexes {
+			selected[i] = true
+		}
+	}
+	var out []definition.Definition
+	for i, d := range defs {
+		if selected[i] {
+			out = append(out, d)
+		}
+	}
+	return out, notices, rangeErrors
+}
+
+// scan parses the plan's files on parallel workers and returns the matching
+// definitions in no particular order.
 func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanResult {
-	paths := make(chan string, 64)
+	paths := make(chan scanFile, 64)
 	var walkErrs []error
 	go func() {
-		walkErrs = plan.Walk(opts.selected, filter, func(p string) { paths <- p })
+		walkErrs = plan.Walk(opts.selected, filter, func(p string, lines []definition.LineRange) { paths <- scanFile{p, lines} })
 		close(paths)
 	}()
 
@@ -572,7 +667,8 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 					}
 				}
 			}()
-			for abs := range paths {
+			for file := range paths {
+				abs := file.path
 				lang := languageFor(abs)
 				ex, ok := extractors[lang]
 				if !ok {
@@ -602,10 +698,19 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 					continue
 				}
 				before := len(res.defs)
+				var filtered []definition.Definition
 				for _, d := range defs {
 					if opts.match(d) {
-						res.defs = append(res.defs, d)
+						filtered = append(filtered, d)
 					}
+				}
+				if file.lines == nil {
+					res.defs = append(res.defs, filtered...)
+				} else {
+					selected, notices, rangeErrors := selectEnclosing(filtered, file.lines, path, src)
+					res.defs = append(res.defs, selected...)
+					res.notices = append(res.notices, notices...)
+					res.rangeErrors = append(res.rangeErrors, rangeErrors...)
 				}
 				if opts.body && len(res.defs) > before {
 					if res.sources == nil {
@@ -625,6 +730,8 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 	for _, r := range results {
 		all.defs = append(all.defs, r.defs...)
 		all.syntax = append(all.syntax, r.syntax...)
+		all.notices = append(all.notices, r.notices...)
+		all.rangeErrors = append(all.rangeErrors, r.rangeErrors...)
 		all.errs = append(all.errs, r.errs...)
 		maps.Copy(all.sources, r.sources)
 	}
