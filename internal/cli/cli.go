@@ -109,6 +109,7 @@ type options struct {
 	kinds     map[definition.Kind]bool
 	name      *regexp.Regexp
 	qualified *regexp.Regexp
+	sig       *regexp.Regexp
 	in        string
 	exported  bool
 	body      bool
@@ -138,6 +139,9 @@ func (o *options) match(d definition.Definition) bool {
 	if o.qualified != nil && !o.qualified.MatchString(d.QualifiedName()) {
 		return false
 	}
+	if o.sig != nil && !o.sig.MatchString(d.Signature) {
+		return false
+	}
 	return true
 }
 
@@ -155,12 +159,13 @@ Container is omitted if absent or known from --in or the signature.
 Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
                          fields are hidden by default; use -k field
+      --sig REGEX        regexp matched against the signature
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
       --long             include kind and qualified name with the signature
       --no-signature     show kind and qualified name without the signature
-  -i, --ignore-case      make --name and -Q case-insensitive
+  -i, --ignore-case      make --name, -Q and --sig case-insensitive
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
       --doc              start ranges at the leading doc comment and print docstrings in full
@@ -183,12 +188,13 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 	kinds := fs.StringSliceP("kind", "k", nil, "filter by kind, comma-separated: "+definition.KindNames())
+	sig := fs.String("sig", "", "signature regexp")
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
 	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
 	long := fs.Bool("long", false, "include kind and qualified name with the signature")
 	noSignature := fs.Bool("no-signature", false, "show kind and qualified name without the signature")
-	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name and -Q case-insensitive")
+	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name, -Q and --sig case-insensitive")
 	exported := fs.Bool("exported", false, "only exported definitions")
 	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
 	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
@@ -253,6 +259,9 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 	}
 	var err error
+	if opts.sig, err = compile("--sig", *sig, *ignoreCase); err != nil {
+		return fail("%v", err)
+	}
 	if opts.name, err = compile("--name", *name, *ignoreCase); err != nil {
 		return fail("%v", err)
 	}
