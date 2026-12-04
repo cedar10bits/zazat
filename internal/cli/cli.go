@@ -4,6 +4,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -162,6 +163,7 @@ Options:
       --sig REGEX        regexp matched against the signature
   -g, --glob GLOB        path glob; '!...' excludes (repeatable)
       --max-depth N      maximum depth (1: direct children only)
+      --json             JSON Lines output; use --no-limit with jq
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
@@ -193,6 +195,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	sig := fs.String("sig", "", "signature regexp")
 	globs := fs.StringArrayP("glob", "g", nil, "path glob")
 	maxDepth := fs.Int("max-depth", -1, "maximum depth")
+	jsonOutput := fs.Bool("json", false, "JSON Lines")
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
 	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
@@ -307,7 +310,12 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	}
 	out := bufio.NewWriter(stdout)
 	format := lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}
-	cut := writeDefinitions(out, defs, format, res.sources, *noLimit)
+	cut := 0
+	if *jsonOutput {
+		cut = writeJSON(out, defs, format, res.sources, *noLimit)
+	} else {
+		cut = writeDefinitions(out, defs, format, res.sources, *noLimit)
+	}
 	if err := out.Flush(); err != nil {
 		return fail("write: %v", err)
 	}
@@ -374,6 +382,33 @@ func formatLine(d definition.Definition, format lineFormat) string {
 	return location + "  " + d.Signature
 }
 
+type bodyLine struct {
+	text     string
+	row, end int
+}
+
+func bodyLines(d definition.Definition, format lineFormat, source [][]byte) []bodyLine {
+	var lines []bodyLine
+	docstrings := d.Docstrings
+	if format.doc {
+		docstrings = nil
+	}
+	for row := format.startLine(d); row <= d.EndLine; {
+		if len(docstrings) > 0 && docstrings[0].Start == row {
+			r := docstrings[0]
+			docstrings = docstrings[1:]
+			previous := bytes.TrimSuffix(source[row-2], []byte("\r"))
+			indent := previous[:len(previous)-len(bytes.TrimLeft(previous, " \t"))]
+			lines = append(lines, bodyLine{fmt.Sprintf("%s... docstring lines %d-%d omitted (--doc)", indent, r.Start, r.End), 0, r.End})
+			row = r.End + 1
+		} else {
+			lines = append(lines, bodyLine{string(bytes.TrimSuffix(source[row-1], []byte("\r"))), row, row})
+			row++
+		}
+	}
+	return lines
+}
+
 func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFormat, sources map[string][]byte, noLimit bool) int {
 	var path string
 	var sourceLines [][]byte
@@ -389,50 +424,87 @@ func writeDefinitions(out io.Writer, defs []definition.Definition, format lineFo
 		}
 		if d.Path != path {
 			path = d.Path
-			sourceLines = nil
+			sourceLines = bytes.Split(sources[path], []byte("\n"))
 			previousStart, previousEnd = 0, 0
 		}
 		start, end := format.startLine(d), d.EndLine
 		if start >= previousStart && end <= previousEnd {
 			continue
 		}
-		if sourceLines == nil {
-			sourceLines = bytes.Split(sources[path], []byte("\n"))
-		}
 		printedEnd := start - 1
-		docstrings := d.Docstrings
-		if format.doc {
-			docstrings = nil
-		}
-		for row := start; row <= end; {
+		for _, line := range bodyLines(d, format, sourceLines) {
 			if !noLimit && remaining == 0 {
 				cut++
 				break
 			}
-			if len(docstrings) > 0 && docstrings[0].Start == row {
-				r := docstrings[0]
-				docstrings = docstrings[1:]
-				previous := bytes.TrimSuffix(sourceLines[row-2], []byte("\r"))
-				indent := previous[:len(previous)-len(bytes.TrimLeft(previous, " \t"))]
-				if format.numberedBody {
-					fmt.Fprint(out, "\t")
+			if format.numberedBody {
+				if line.row != 0 {
+					fmt.Fprintf(out, "%d", line.row)
 				}
-				fmt.Fprintf(out, "%s... docstring lines %d-%d omitted (--doc)\n", indent, r.Start, r.End)
-				printedEnd = r.End
-				row = r.End + 1
-			} else {
-				if format.numberedBody {
-					fmt.Fprintf(out, "%d\t", row)
-				}
-				fmt.Fprintf(out, "%s\n", bytes.TrimSuffix(sourceLines[row-1], []byte("\r")))
-				printedEnd = row
-				row++
+				fmt.Fprint(out, "\t")
 			}
+			fmt.Fprintln(out, line.text)
+			printedEnd = line.end
 			remaining--
 		}
 		if printedEnd >= start {
 			previousStart, previousEnd = start, printedEnd
 		}
+	}
+	return cut
+}
+
+type jsonDefinition struct {
+	Kind          definition.Kind `json:"kind"`
+	Subkind       string          `json:"subkind"`
+	Name          string          `json:"name"`
+	Container     *string         `json:"container"`
+	QualifiedName string          `json:"qualified_name"`
+	Signature     *string         `json:"signature,omitempty"`
+	DeclaredType  string          `json:"declared_type,omitempty"`
+	Exported      bool            `json:"exported"`
+	Language      string          `json:"language"`
+	Path          string          `json:"path"`
+	StartLine     int             `json:"start_line"`
+	EndLine       int             `json:"end_line"`
+	DocStartLine  int             `json:"doc_start_line"`
+	Body          *string         `json:"body,omitempty"`
+}
+
+func writeJSON(out io.Writer, defs []definition.Definition, format lineFormat, sources map[string][]byte, noLimit bool) int {
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	remaining, cut := defaultBodyLimit, 0
+	var path string
+	var sourceLines [][]byte
+	for _, d := range defs {
+		j := jsonDefinition{Kind: d.Kind, Subkind: d.Subkind, Name: d.Name, QualifiedName: d.QualifiedName(), Exported: d.Exported, Language: d.Language, Path: d.Path, StartLine: d.StartLine, EndLine: d.EndLine, DocStartLine: d.DocStartLine}
+		if d.Container != "" {
+			j.Container = &d.Container
+		}
+		if !format.noSignature {
+			j.Signature = &d.Signature
+			j.DeclaredType = d.DeclaredType
+		}
+		if sources != nil {
+			if path != d.Path {
+				path = d.Path
+				sourceLines = bytes.Split(sources[path], []byte("\n"))
+			}
+			lines := bodyLines(d, format, sourceLines)
+			if noLimit || len(lines) <= remaining {
+				parts := make([]string, len(lines))
+				for i, line := range lines {
+					parts[i] = line.text
+				}
+				body := strings.Join(parts, "\n")
+				j.Body = &body
+				remaining -= len(lines)
+			} else {
+				cut++
+			}
+		}
+		_ = enc.Encode(j)
 	}
 	return cut
 }

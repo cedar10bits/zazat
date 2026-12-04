@@ -743,7 +743,7 @@ func TestHelp(t *testing.T) {
 
 func TestUnknownFlagsAndNoShortForms(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
-	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"-b"}, {"-d"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--json"}, {"--line-numbers"}} {
+	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"-b"}, {"-d"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--line-numbers"}} {
 		stdout, stderr, code := run(t, root, args...)
 		if code != 2 || stdout != "" || stderr == "" {
 			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
