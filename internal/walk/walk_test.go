@@ -41,7 +41,7 @@ func collect(t *testing.T, cwd string, args ...string) []string {
 		t.Fatalf("Prepare: %v", errs)
 	}
 	var got []string
-	if werrs := plan.Walk(goOnly, func(p string) {
+	if werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string) {
 		rel, err := filepath.Rel(cwd, p)
 		if err != nil {
 			t.Fatal(err)
@@ -226,7 +226,7 @@ func TestUnreadableDirectoryIsReportedAndSkipped(t *testing.T) {
 		t.Fatal(errs)
 	}
 	var got []string
-	werrs := plan.Walk(goOnly, func(p string) { got = append(got, filepath.Base(p)) })
+	werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string) { got = append(got, filepath.Base(p)) })
 	if len(werrs) != 1 || !errors.Is(werrs[0], os.ErrPermission) {
 		t.Errorf("werrs = %v", werrs)
 	}

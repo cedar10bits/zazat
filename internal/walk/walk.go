@@ -5,6 +5,7 @@ package walk
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -76,10 +77,85 @@ func unwrapPathError(err error) error {
 	return err
 }
 
+// Filter controls traversal; its zero value visits no directory children.
+type Filter struct {
+	maxDepth int
+	patterns []gitignore.Pattern
+	positive bool
+}
+
+// NewFilter validates globs and sets the traversal depth; -1 means unlimited.
+func NewFilter(maxDepth int, globs []string) (Filter, error) {
+	f := Filter{maxDepth: maxDepth}
+	for _, glob := range globs {
+		pattern := strings.TrimPrefix(glob, "!")
+		if strings.Trim(pattern, "/") == "" || strings.ContainsAny(pattern, "{}") {
+			return f, fmt.Errorf("invalid glob %q", glob)
+		}
+		pattern = normalizePattern(pattern)
+		if err := validateGlob(pattern); err != nil {
+			return f, fmt.Errorf("invalid glob %q: %w", glob, err)
+		}
+		if !strings.HasPrefix(glob, "!") {
+			f.positive = true
+		}
+		f.patterns = append(f.patterns, gitignore.ParsePattern(normalizePattern(glob), nil))
+	}
+	return f, nil
+}
+
+// A single filepath.Match over the whole pattern can miss bad syntax after a
+// '*', so each chunk is checked separately.
+func validateGlob(pattern string) error {
+	start := 0
+	inClass := false
+	escaped := false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		switch c {
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '*', '/':
+			if c == '*' && inClass {
+				continue
+			}
+			if _, err := filepath.Match(pattern[start:i], ""); err != nil {
+				return err
+			}
+			start = i + 1
+		}
+	}
+	_, err := filepath.Match(pattern[start:], "")
+	return err
+}
+
+func (f Filter) accepts(parts []string, dir bool) bool {
+	included := !f.positive || dir
+	for _, p := range f.patterns {
+		switch p.Match(parts, dir) {
+		case gitignore.Exclude:
+			included = true
+		case gitignore.Include:
+			included = false
+		}
+	}
+	return included
+}
+
 // Walk calls emit once per distinct file that supported accepts, explicitly
 // named files included, in discovery order. Errors met while traversing are
 // returned after the walk completes; traversal continues past them.
-func (p *Plan) Walk(supported func(path string) bool, emit func(path string)) []error {
+func (p *Plan) Walk(supported func(path string) bool, filter Filter, emit func(path string)) []error {
 	var errs []error
 	emitted := map[string]bool{}
 	send := func(path string) {
@@ -95,13 +171,13 @@ func (p *Plan) Walk(supported func(path string) bool, emit func(path string)) []
 	}
 	for _, r := range p.roots {
 		if r.isDir {
-			errs = append(errs, walkDir(r.abs, supported, send)...)
+			errs = append(errs, walkDir(r.abs, supported, filter, send)...)
 		}
 	}
 	return errs
 }
 
-func walkDir(start string, supported func(string) bool, send func(string)) []error {
+func walkDir(start string, supported func(string) bool, filter Filter, send func(string)) []error {
 	repo := repoRoot(start)
 	var inherited []gitignore.Pattern
 	if repo != "" {
@@ -119,8 +195,11 @@ func walkDir(start string, supported func(string) bool, send func(string)) []err
 		base = repo
 	}
 	var errs []error
-	var visit func(dir string, patterns []gitignore.Pattern)
-	visit = func(dir string, patterns []gitignore.Pattern) {
+	var visit func(dir string, patterns []gitignore.Pattern, depth int)
+	visit = func(dir string, patterns []gitignore.Pattern, depth int) {
+		if filter.maxDepth >= 0 && depth >= filter.maxDepth {
+			return
+		}
 		rel, _ := filepath.Rel(base, dir)
 		domain := splitRel(rel)
 		patterns = append(patterns[:len(patterns):len(patterns)], readPatterns(dir, domain)...)
@@ -139,14 +218,18 @@ func walkDir(start string, supported func(string) bool, send func(string)) []err
 			if matcher.Match(append(append([]string{}, domain...), name), e.IsDir()) {
 				continue
 			}
+			relPath, _ := filepath.Rel(start, full)
+			if !filter.accepts(splitRel(relPath), e.IsDir()) {
+				continue
+			}
 			if e.IsDir() {
-				visit(full, patterns)
+				visit(full, patterns, depth+1)
 			} else if supported(full) {
 				send(full)
 			}
 		}
 	}
-	visit(start, inherited)
+	visit(start, inherited, 0)
 	return errs
 }
 
@@ -183,7 +266,9 @@ func readPatterns(dir string, domain []string) []gitignore.Pattern {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		out = append(out, gitignore.ParsePattern(strings.ReplaceAll(line, "[!", "[^"), domain))
+		out = append(out, gitignore.ParsePattern(normalizePattern(line), domain))
 	}
 	return out
 }
+
+func normalizePattern(pattern string) string { return strings.ReplaceAll(pattern, "[!", "[^") }

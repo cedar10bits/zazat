@@ -160,6 +160,8 @@ Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
                          fields are hidden by default; use -k field
       --sig REGEX        regexp matched against the signature
+  -g, --glob GLOB        path glob; '!...' excludes (repeatable)
+      --max-depth N      maximum depth (1: direct children only)
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
@@ -189,6 +191,8 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {}
 	kinds := fs.StringSliceP("kind", "k", nil, "filter by kind, comma-separated: "+definition.KindNames())
 	sig := fs.String("sig", "", "signature regexp")
+	globs := fs.StringArrayP("glob", "g", nil, "path glob")
+	maxDepth := fs.Int("max-depth", -1, "maximum depth")
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
 	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
@@ -229,6 +233,13 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if fs.Changed("max-depth") && *maxDepth < 0 {
+		return fail("--max-depth must be non-negative")
+	}
+	filter, err := walk.NewFilter(*maxDepth, *globs)
+	if err != nil {
+		return fail("%v", err)
+	}
 	if fs.Changed("kind") && len(*kinds) == 0 {
 		_, err := definition.ParseKind("")
 		return fail("%v", err)
@@ -258,7 +269,6 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 			opts.langs[l] = true
 		}
 	}
-	var err error
 	if opts.sig, err = compile("--sig", *sig, *ignoreCase); err != nil {
 		return fail("%v", err)
 	}
@@ -282,7 +292,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	res := scan(plan, cwd, opts)
+	res := scan(plan, cwd, opts, filter)
 	defs := res.defs
 	sort.SliceStable(defs, func(i, j int) bool {
 		if defs[i].Path != defs[j].Path {
@@ -467,11 +477,11 @@ type scanResult struct {
 
 // scan parses every file of the plan on one extractor set per worker and
 // returns the definitions that pass the filters, in no particular order.
-func scan(plan *walk.Plan, cwd string, opts *options) scanResult {
+func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanResult {
 	paths := make(chan string, 64)
 	var walkErrs []error
 	go func() {
-		walkErrs = plan.Walk(opts.selected, func(p string) { paths <- p })
+		walkErrs = plan.Walk(opts.selected, filter, func(p string) { paths <- p })
 		close(paths)
 	}()
 
