@@ -1,0 +1,52 @@
+# zazat
+
+A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code across directories. Supported languages: Go, Python, TypeScript, JavaScript.
+
+```sh
+go install .
+```
+
+By default the output is one definition per line: `path:start-end  [container] signature`. Directories are walked recursively, honoring `.gitignore`.
+
+## Find by name
+
+```sh
+zazat internal --name '^Extract' -k function,method
+```
+
+- The regular expression is an unanchored match; add anchors yourself.
+- Without `-k`, fields are not shown. Use `-k field` to show them.
+- Local definitions inside function bodies are not printed.
+- Output stops at 200 definitions; a notice on stderr gives the number omitted. Lift the limit with `--limit N` or `--no-limit`.
+- Bodies are not printed. Add `--body`.
+
+## Read definitions from matching lines
+
+```sh
+zazat internal --grep 'Collapse'
+```
+
+Matching lines are printed with line numbers under the innermost definition that contains them. Matching is purely textual and includes comments.
+
+- Matching lines outside any definition are not printed.
+- At most 10 lines per definition and 50 definitions; lift both with `--no-limit`.
+- A field is the owner of a matching line only with `-k field` or `--in`; otherwise the line belongs to its type.
+- Read a definition's body with `PATH:LINE[-END]`. The line numbers in `--grep` output can be used.
+
+```sh
+zazat internal/extract/file.go --name '^Kids$' --body
+```
+
+- `--body` prints at most 1000 lines; lift the limit with `--no-limit`.
+- A Python docstring is shown as its summary line only; `--doc` prints it in full.
+
+## List all members of a type
+
+```sh
+zazat internal/extract --in File
+```
+
+- `--in` matches the container exactly. Nested types are `Outer.Inner`.
+- Without `-k`, all kinds including fields are shown. For methods only, use `-k method`.
+- Members reached through inheritance or traits are not included.
+- Exit status is 1 when no match is found.
