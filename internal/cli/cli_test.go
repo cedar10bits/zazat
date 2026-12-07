@@ -306,7 +306,11 @@ func TestFilters(t *testing.T) {
 			if c.want == nil {
 				wantCode = 1
 			}
-			if code != wantCode || stderr != "" {
+			wantErr := ""
+			if c.name == "name substring" {
+				wantErr = "zazat: Rename is defined in 2 containers: Admin, User; add --in TYPE to pick one\n"
+			}
+			if code != wantCode || stderr != wantErr {
 				t.Errorf("code=%d stderr=%q", code, stderr)
 			}
 			expectLines(t, stdout, c.want...)

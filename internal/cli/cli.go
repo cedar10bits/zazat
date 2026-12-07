@@ -334,6 +334,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	})
 
 	total := len(defs)
+	ambiguity := ambiguityNotice(defs, opts)
 	if !*noLimit && total > *limit {
 		defs = defs[:*limit]
 	}
@@ -372,19 +373,20 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stderr, "zazat: bodies cut at %d lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n", defaultBodyLimit, cut)
 	}
+	switch {
+	case opts.in != "" && total == 0 && !res.inExists && len(res.inMembers) > 0:
+		members := sortedUnique(res.inMembers)
+		fmt.Fprintf(stderr, "zazat: --in takes an exact container type; %s is a member of %s; use --name '^%s$'\n", opts.in, joinMore(members), regexp.QuoteMeta(opts.in))
+	case ambiguity != "":
+		fmt.Fprintln(stderr, ambiguity)
+	}
 	if n := len(res.syntax); n > 0 {
 		sort.Strings(res.syntax)
-		shown := res.syntax
-		more := ""
-		if n > 3 {
-			shown = shown[:3]
-			more = fmt.Sprintf(" (+%d more)", n-3)
-		}
 		noun := "files"
 		if n == 1 {
 			noun = "file"
 		}
-		fmt.Fprintf(stderr, "zazat: warning: syntax errors in %d %s; results may be incomplete: %s%s\n", n, noun, strings.Join(shown, ", "), more)
+		fmt.Fprintf(stderr, "zazat: warning: syntax errors in %d %s; results may be incomplete: %s\n", n, noun, joinMore(res.syntax))
 	}
 	sort.Slice(res.notices, func(i, j int) bool {
 		if res.notices[i].path != res.notices[j].path {
@@ -425,6 +427,46 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func sortedUnique(items []string) []string {
+	sorted := append([]string(nil), items...)
+	sort.Strings(sorted)
+	return slices.Compact(sorted)
+}
+
+func joinMore(items []string) string {
+	const shown = 3
+	if len(items) <= shown {
+		return strings.Join(items, ", ")
+	}
+	return fmt.Sprintf("%s (+%d more)", strings.Join(items[:shown], ", "), len(items)-shown)
+}
+
+func ambiguityNotice(defs []result, opts *options) string {
+	if opts.name == nil || opts.in != "" || opts.qualified != nil {
+		return ""
+	}
+	containers := map[string][]string{}
+	for _, d := range defs {
+		if d.Container != "" {
+			containers[d.Name] = append(containers[d.Name], d.Container)
+		}
+	}
+	var name string
+	var found []string
+	for n, c := range containers {
+		if c = sortedUnique(c); len(c) >= 2 {
+			if found != nil {
+				return ""
+			}
+			name, found = n, c
+		}
+	}
+	if found == nil {
+		return ""
+	}
+	return fmt.Sprintf("zazat: %s is defined in %d containers: %s; add --in TYPE to pick one", name, len(found), joinMore(found))
 }
 
 type lineFormat struct {
@@ -694,6 +736,8 @@ type scanResult struct {
 	rangeErrors []lineRangeError
 	errs        []error
 	sources     map[string][]byte
+	inMembers   []string
+	inExists    bool
 }
 
 type scanFile struct {
@@ -847,6 +891,16 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 					res.errs = append(res.errs, fmt.Errorf("%s: %w", path, err))
 					continue
 				}
+				if opts.in != "" {
+					for _, d := range defs {
+						if d.Container == opts.in || (d.Kind == definition.Type && d.QualifiedName() == opts.in) {
+							res.inExists = true
+						}
+						if d.Name == opts.in && d.Container != "" {
+							res.inMembers = append(res.inMembers, d.Container)
+						}
+					}
+				}
 				var filtered []definition.Definition
 				for _, d := range defs {
 					if opts.match(d) {
@@ -887,6 +941,8 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 		all.notices = append(all.notices, r.notices...)
 		all.rangeErrors = append(all.rangeErrors, r.rangeErrors...)
 		all.errs = append(all.errs, r.errs...)
+		all.inMembers = append(all.inMembers, r.inMembers...)
+		all.inExists = all.inExists || r.inExists
 		maps.Copy(all.sources, r.sources)
 	}
 	all.errs = append(all.errs, walkErrs...)
