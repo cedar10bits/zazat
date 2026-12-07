@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strconv"
@@ -28,6 +29,18 @@ import (
 	"github.com/cedar10bits/zazat/internal/python"
 	"github.com/cedar10bits/zazat/internal/walk"
 )
+
+var version string
+
+func resolveVersion(injected string, info *debug.BuildInfo, ok bool) string {
+	if injected != "" {
+		return injected
+	}
+	if ok && info != nil && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
 
 const defaultLimit = 200
 const defaultBodyLimit = 1000
@@ -187,6 +200,7 @@ Options:
       --limit N          maximum number of definitions, 1 or more (default ` + strconv.Itoa(defaultLimit) + `; ` + strconv.Itoa(defaultGrepLimit) + ` with --grep)
       --no-limit         remove the definition, body and matching-line limits
   -h, --help             show this help
+      --version          show the version
 
 Examples:
   zazat cli.go:120 --body                    definition containing line 120
@@ -220,6 +234,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	body := fs.Bool("body", false, "print each definition's source below its line")
 	numberedBody := fs.Bool("numbered-body", false, "print each definition's source with line numbers (implies --body)")
 	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
+	showVersion := fs.Bool("version", false, "show the version")
 	noLimit := fs.Bool("no-limit", false, "remove the definition, body and matching-line limits")
 
 	if err := fs.Parse(args); err != nil {
@@ -229,6 +244,12 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stderr, "zazat: %v\n", err)
 		return 2
+	}
+
+	if *showVersion {
+		info, ok := debug.ReadBuildInfo()
+		fmt.Fprintf(stdout, "zazat %s\n", resolveVersion(version, info, ok))
+		return 0
 	}
 
 	fail := func(format string, a ...any) int {

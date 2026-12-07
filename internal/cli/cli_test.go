@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -1012,5 +1013,42 @@ func TestLineSelectionAndJSON(t *testing.T) {
 		if code != tc.code || !strings.Contains(out+err, tc.contains) {
 			t.Errorf("%v: code=%d output=%q error=%q", tc.args, code, out, err)
 		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	for _, tc := range []struct {
+		injected string
+		info     *debug.BuildInfo
+		ok       bool
+		want     string
+	}{
+		{"v1", &debug.BuildInfo{Main: debug.Module{Version: "v2"}}, true, "v1"},
+		{"", &debug.BuildInfo{Main: debug.Module{Version: "v2"}}, true, "v2"},
+		{"", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "(devel)"},
+		{"", nil, false, "(devel)"},
+		{"", &debug.BuildInfo{Main: debug.Module{Version: "v1"}}, false, "(devel)"},
+		{"", &debug.BuildInfo{}, true, "(devel)"},
+	} {
+		if got := resolveVersion(tc.injected, tc.info, tc.ok); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+	root := t.TempDir()
+	out, errout, code := run(t, root, "--version", "--limit=0")
+	if code != 0 || errout != "" || !strings.HasPrefix(out, "zazat ") {
+		t.Fatalf("%q %q %d", out, errout, code)
+	}
+	out, _, code = run(t, root, "--version", "--help")
+	if code != 0 || !strings.Contains(out, "Usage:") {
+		t.Fatal(out, code)
+	}
+	_, _, code = run(t, root, "-v")
+	if code != 2 {
+		t.Fatal(code)
+	}
+	out, errout, code = run(t, root, "--version")
+	if code != 0 || errout != "" || !strings.HasPrefix(out, "zazat ") || len(lines(out)) != 1 || !strings.HasSuffix(out, "\n") {
+		t.Fatal(out, errout, code)
 	}
 }
