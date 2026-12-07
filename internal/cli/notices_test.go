@@ -18,10 +18,10 @@ func TestNoticesFullOrderAndPurity(t *testing.T) {
 	first := &os.PathError{Op: "open", Path: filepath.Join(cwd, "z.go"), Err: errors.New("bad")}
 	second := &os.PathError{Op: "open", Path: filepath.Join(cwd, "a.go"), Err: errors.New("bad")}
 	n := lineNotice{path: "a.go", lines: definition.LineRange{Start: 3, End: 4}}
-	res := scanResult{syntax: []string{"z.go", "a.go"}, notices: []lineNotice{{path: "z.go", lines: definition.LineRange{Start: 2, End: 2}}, n, n}, rangeErrors: []lineRangeError{{"z.go", 4, 1}, {"a.go", 9, 2}}, errs: []error{first, second}}
+	res := scanResult{syntax: []string{"z.go", "a.go"}, minified: []string{"z.ts", "b.ts", "a.js", "c.js"}, notices: []lineNotice{{path: "z.go", lines: definition.LineRange{Start: 2, End: 2}}, n, n}, rangeErrors: []lineRangeError{{"z.go", 4, 1}, {"a.go", 9, 2}}, errs: []error{first, second}}
 	o := outcome{grepBodyNotice: true, total: 3, shown: 1, capped: 2, cut: 1, opts: &options{grep: regexp.MustCompile("x")}, ambiguity: "zazat: ambiguity", fieldsHint: true}
 	got := notices(o, res, cwd)
-	want := []string{"--grep prints", "showing 1 of 3", "matching lines cut at 10 per definition", "matching lines cut at 1000 lines", "ambiguity", "syntax errors in 2 files", "a.go:3-4: no enclosing", "z.go:2: no enclosing", "a.go:9: line out of range", "z.go:4: line out of range", "open a.go: bad", "open z.go: bad"}
+	want := []string{"--grep prints", "showing 1 of 3", "matching lines cut at 10 per definition", "matching lines cut at 1000 lines", "ambiguity", "syntax errors in 2 files", "skipped 4 minified files; use --include-minified to search them: a.js, b.ts, c.js (+1 more)", "a.go:3-4: no enclosing", "z.go:2: no enclosing", "a.go:9: line out of range", "z.go:4: line out of range", "open a.go: bad", "open z.go: bad"}
 	if len(got) != len(want) {
 		t.Fatalf("%q", got)
 	}
@@ -30,7 +30,7 @@ func TestNoticesFullOrderAndPurity(t *testing.T) {
 			t.Errorf("%d got %q want %q", i, got[i], want[i])
 		}
 	}
-	if res.syntax[0] != "z.go" || res.notices[0].path != "z.go" || res.errs[0] != first {
+	if res.syntax[0] != "z.go" || res.minified[0] != "z.ts" || res.notices[0].path != "z.go" || res.errs[0] != first {
 		t.Fatal("notices mutated input")
 	}
 	for _, hint := range []bool{false, true} {

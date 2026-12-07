@@ -257,3 +257,17 @@ func TestFiltersAndLineArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanExplicit(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"named.go": "", "line.go": "", "walked.go": ""})
+	plan, errs := Prepare(root, []string{".", "./named.go", "line.go:1"}, goOnly)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	for path, want := range map[string]bool{".": false, "named.go": true, "line.go": true, "walked.go": false} {
+		if got := plan.Explicit(filepath.Join(root, path)); got != want {
+			t.Errorf("Explicit(%q) = %t, want %t", path, got, want)
+		}
+	}
+}

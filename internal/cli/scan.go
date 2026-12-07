@@ -39,6 +39,7 @@ type result struct {
 type scanResult struct {
 	defs        []result
 	syntax      []string
+	minified    []string
 	notices     []lineNotice
 	rangeErrors []lineRangeError
 	errs        []error
@@ -52,12 +53,23 @@ type scanFile struct {
 	lines []definition.LineRange
 }
 
-func selectEnclosing(defs []definition.Definition, ranges []definition.LineRange, path string, src []byte) ([]definition.Definition, []lineNotice, []lineRangeError) {
-	selected := make([]bool, len(defs))
+const minifiedLineBytes = 1000
+
+func lineCount(src []byte) int {
 	count := bytes.Count(src, []byte("\n"))
 	if len(src) > 0 && src[len(src)-1] != '\n' {
 		count++
 	}
+	return count
+}
+
+func minified(src []byte) bool {
+	return len(src) > 0 && len(src)/lineCount(src) >= minifiedLineBytes
+}
+
+func selectEnclosing(defs []definition.Definition, ranges []definition.LineRange, path string, src []byte) ([]definition.Definition, []lineNotice, []lineRangeError) {
+	selected := make([]bool, len(defs))
+	count := lineCount(src)
 	var notices []lineNotice
 	var rangeErrors []lineRangeError
 	for _, r := range ranges {
@@ -216,6 +228,10 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 						continue
 					}
 				}
+				if !opts.includeMinified && lang.skipMinified && !plan.Explicit(abs) && minified(src) {
+					res.minified = append(res.minified, path)
+					continue
+				}
 				defs, err := ex.Extract(path, src)
 				switch {
 				case errors.Is(err, definition.ErrSyntax):
@@ -271,6 +287,7 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 	for _, r := range results {
 		all.defs = append(all.defs, r.defs...)
 		all.syntax = append(all.syntax, r.syntax...)
+		all.minified = append(all.minified, r.minified...)
 		all.notices = append(all.notices, r.notices...)
 		all.rangeErrors = append(all.rangeErrors, r.rangeErrors...)
 		all.errs = append(all.errs, r.errs...)

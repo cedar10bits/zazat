@@ -38,8 +38,12 @@ var lineSuffix = regexp.MustCompile(`^:(\d+)(?:-(\d+))?(?::.*)?$`)
 
 // Plan is a validated set of walk roots.
 type Plan struct {
-	roots []root
+	roots    []root
+	explicit map[string]bool
 }
+
+// Explicit reports whether abs is the cleaned absolute path of a file named in PATH.
+func (p *Plan) Explicit(abs string) bool { return p.explicit[abs] }
 
 // Prepare validates every PATH (defaulting to ".") before any file is read.
 // cwd must be an absolute path.
@@ -49,7 +53,7 @@ func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan
 	if len(args) == 0 {
 		args = []string{"."}
 	}
-	var plan Plan
+	plan := Plan{explicit: make(map[string]bool)}
 	var errs []*ArgError
 	seen := map[string]int{}
 	for _, arg := range args {
@@ -69,6 +73,9 @@ func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan
 				}
 			}
 			continue
+		}
+		if !infoDir {
+			plan.explicit[abs] = true
 		}
 		seen[abs] = len(plan.roots)
 		plan.roots = append(plan.roots, root{abs: abs, isDir: infoDir, lines: lines})

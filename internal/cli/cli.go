@@ -41,7 +41,7 @@ func helpText() string {
 Usage: zazat [PATH[:LINE[-END]]...] [OPTIONS]
 
 PATH is a file or directory (default "."); append :LINE[-END] to select a range.
-Directories are walked recursively, skipping hidden entries and .gitignore matches.
+Directories are walked recursively, skipping hidden entries, .gitignore matches and minified JavaScript and TypeScript.
 Output is one definition per line:
   path:start-end  [container] signature
 start is the declaration line (decorators included); --doc moves it to the doc comment.
@@ -54,6 +54,8 @@ Options:
   -g, --glob GLOB        path glob; '!...' excludes (repeatable)
       --max-depth N      maximum depth (1: direct children only)
       --hidden           also walk hidden files and directories (.git is always skipped)
+      --include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)
+                         explicitly named files bypass this minified check
       --json             JSON Lines output; use --no-limit with jq
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)

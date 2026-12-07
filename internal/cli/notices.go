@@ -117,6 +117,15 @@ func notices(o outcome, res scanResult, cwd string) []string {
 		}
 		fmt.Fprintf(&out, "zazat: warning: syntax errors in %d %s; results may be incomplete: %s\n", n, noun, joinMore(res.syntax))
 	}
+	if n := len(res.minified); n > 0 {
+		paths := append([]string(nil), res.minified...)
+		sort.Strings(paths)
+		noun := "files"
+		if n == 1 {
+			noun = "file"
+		}
+		fmt.Fprintf(&out, "zazat: skipped %d minified %s; use --include-minified to search them: %s\n", n, noun, joinMore(paths))
+	}
 	sort.Slice(res.notices, func(i, j int) bool {
 		if res.notices[i].path != res.notices[j].path {
 			return res.notices[i].path < res.notices[j].path

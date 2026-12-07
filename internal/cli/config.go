@@ -12,16 +12,17 @@ import (
 )
 
 type options struct {
-	langs     map[string]bool
-	kinds     map[definition.Kind]bool
-	name      *regexp.Regexp
-	qualified *regexp.Regexp
-	prefilter *prefilter
-	sig       *regexp.Regexp
-	grep      *regexp.Regexp
-	in        string
-	exported  bool
-	body      bool
+	langs           map[string]bool
+	kinds           map[definition.Kind]bool
+	name            *regexp.Regexp
+	qualified       *regexp.Regexp
+	prefilter       *prefilter
+	sig             *regexp.Regexp
+	grep            *regexp.Regexp
+	in              string
+	exported        bool
+	body            bool
+	includeMinified bool
 }
 
 func (o *options) selected(path string) bool {
@@ -72,6 +73,7 @@ func parseConfig(args []string) (config, error) {
 	globs := fs.StringArrayP("glob", "g", nil, "path glob")
 	showVersion := fs.Bool("version", false, "show the version")
 	hidden := fs.Bool("hidden", false, "walk hidden entries")
+	includeMinified := fs.Bool("include-minified", false, "also parse minified JavaScript and TypeScript")
 	maxDepth := fs.Int("max-depth", -1, "maximum depth")
 	jsonOutput := fs.Bool("json", false, "JSON Lines")
 	grep := fs.String("grep", "", "regexp matched against source lines")
@@ -123,7 +125,7 @@ func parseConfig(args []string) (config, error) {
 		_, err := parseLanguage("")
 		return config{}, fmt.Errorf("%v", err)
 	}
-	opts := &options{in: *in, exported: *exported, body: *body || *numberedBody}
+	opts := &options{in: *in, exported: *exported, body: *body || *numberedBody, includeMinified: *includeMinified}
 	grepBodyNotice := false
 	if fs.Changed("grep") {
 		if *grep == "" {
