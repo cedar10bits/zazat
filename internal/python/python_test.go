@@ -2,6 +2,7 @@ package python
 
 import (
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/cedar10bits/zazat/internal/definition"
@@ -40,6 +41,23 @@ func TestSyntaxError(t *testing.T) {
 	if !found {
 		t.Errorf("before not recovered: %+v", defs)
 	}
+}
+
+func TestInstanceAttributeSyntaxRecovery(t *testing.T) {
+	const fixture = "testdata/recovery/instance_attrs"
+	src, err := os.ReadFile(fixture + ".py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(fixture + ".jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := newExtractor(t).Extract("instance_attrs.py", src)
+	if !errors.Is(err, definition.ErrSyntax) {
+		t.Fatalf("err = %v, want ErrSyntax", err)
+	}
+	extracttest.Compare(t, extracttest.Serialize(t, defs), string(want))
 }
 
 func TestAllWithoutAssignmentStartsEmpty(t *testing.T) {

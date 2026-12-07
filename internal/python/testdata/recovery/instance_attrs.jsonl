@@ -1,0 +1,5 @@
+{"kind":"type","subkind":"class","name":"C","container":null,"qualified_name":"C","signature":"class C","exported":true,"language":"python","path":"instance_attrs.py","start_line":1,"end_line":6,"doc_start_line":1}
+{"kind":"method","subkind":"method","name":"update","container":"C","qualified_name":"C.update","signature":"def update(self)","exported":true,"language":"python","path":"instance_attrs.py","start_line":2,"end_line":6,"doc_start_line":2}
+{"kind":"field","subkind":"attribute","name":"before","container":"C","qualified_name":"C.before","signature":"before","exported":true,"language":"python","path":"instance_attrs.py","start_line":3,"end_line":3,"doc_start_line":3}
+{"kind":"field","subkind":"attribute","name":"broken","container":"C","qualified_name":"C.broken","signature":"broken","exported":true,"language":"python","path":"instance_attrs.py","start_line":5,"end_line":5,"doc_start_line":5}
+{"kind":"field","subkind":"attribute","name":"after","container":"C","qualified_name":"C.after","signature":"after","exported":true,"language":"python","path":"instance_attrs.py","start_line":6,"end_line":6,"doc_start_line":6}

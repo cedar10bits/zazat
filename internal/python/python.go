@@ -43,11 +43,11 @@ func (h *hooks) Define(m *extract.Match) []extract.Def {
 	case "function_definition":
 		return h.function(m)
 	case "class_definition":
-		return []extract.Def{h.def(m, m.Name, definition.Type, "class", h.head(m.Node))}
+		return h.class(m)
 	case "type_alias_statement":
 		return []extract.Def{h.def(m, m.Name, definition.Type, "type_alias", h.f.RenderNode(m.Node))}
 	case "assignment":
-		return h.assignment(m)
+		return h.assignment(m, false)
 	}
 	return nil
 }
@@ -110,11 +110,95 @@ type binding struct {
 	value *sitter.Node
 }
 
-// assignment implements J31-J34.
-func (h *hooks) assignment(m *extract.Match) []extract.Def {
+func (h *hooks) class(m *extract.Match) []extract.Def {
+	out := []extract.Def{h.def(m, m.Name, definition.Type, "class", h.head(m.Node))}
+	className := h.f.Text(m.Name)
+	if m.Name.IsMissing() || className == "" || className == "_" {
+		return out
+	}
+	container := className
+	if m.Container != "" {
+		container = m.Container + "." + className
+	}
+
+	seen := make(map[string]bool)
+	var methods []*sitter.Node
+	h.walkSuite(m.Node.ChildByFieldName("body"), func(n *sitter.Node) {
+		switch n.Kind() {
+		case "function_definition":
+			methods = append(methods, n)
+			fallthrough
+		case "class_definition":
+			if name := n.ChildByFieldName("name"); name != nil {
+				seen[h.f.Text(name)] = true
+			}
+		case "type_alias_statement":
+			if left := n.ChildByFieldName("left"); left != nil {
+				name := left.NamedChild(0)
+				if name != nil && name.Kind() == "generic_type" {
+					name = name.NamedChild(0)
+				}
+				if name != nil && name.Kind() == "identifier" {
+					seen[h.f.Text(name)] = true
+				}
+			}
+		case "assignment":
+			targets, _ := assignmentParts(n)
+			var binds []binding
+			for _, target := range targets {
+				h.bind(target, nil, false, &binds)
+			}
+			for _, b := range binds {
+				seen[h.f.Text(b.name)] = true
+			}
+		}
+	})
+	for _, method := range methods {
+		h.walkSuite(method.ChildByFieldName("body"), func(n *sitter.Node) {
+			if n.Kind() != "assignment" {
+				return
+			}
+			for _, d := range h.assignment(&extract.Match{Node: n, Container: container}, true) {
+				name := h.f.Text(d.Name)
+				if seen[name] {
+					continue
+				}
+				seen[name] = true
+				d.Container, d.Range = container, n
+				out = append(out, d)
+			}
+		})
+	}
+	return out
+}
+
+func (h *hooks) walkSuite(n *sitter.Node, visit func(*sitter.Node)) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "block", "if_statement", "elif_clause", "else_clause", "for_statement",
+		"while_statement", "try_statement", "except_clause", "finally_clause",
+		"with_statement", "match_statement", "case_clause":
+		for _, k := range h.f.Kids(n) {
+			h.walkSuite(&k.Node, visit)
+		}
+	case "expression_statement":
+		for _, k := range h.f.Kids(n) {
+			if k.Node.Kind() == "assignment" {
+				visit(&k.Node)
+			}
+		}
+	case "decorated_definition":
+		h.walkSuite(n.ChildByFieldName("definition"), visit)
+	case "class_definition", "function_definition", "type_alias_statement":
+		visit(n)
+	}
+}
+
+func assignmentParts(n *sitter.Node) ([]*sitter.Node, *sitter.Node) {
 	var targets []*sitter.Node
-	var value *sitter.Node
-	for cur := m.Node; ; {
+	for cur := n; ; {
 		if left := cur.ChildByFieldName("left"); left != nil {
 			targets = append(targets, left)
 		}
@@ -123,22 +207,26 @@ func (h *hooks) assignment(m *extract.Match) []extract.Def {
 			cur = right
 			continue
 		}
-		value = right
-		break
+		return targets, right
 	}
+}
+
+// assignment implements J31-J34.
+func (h *hooks) assignment(m *extract.Match, instance bool) []extract.Def {
+	targets, value := assignmentParts(m.Node)
 	var typeText string
 	if t := m.Node.ChildByFieldName("type"); t != nil {
 		typeText = h.f.RenderNode(t)
 	}
 	var binds []binding
 	for _, t := range targets {
-		h.bind(t, value, &binds)
+		h.bind(t, value, instance, &binds)
 	}
 	var out []extract.Def
 	for _, b := range binds {
 		name := h.f.Text(b.name)
 		declType := ""
-		if b.name == targets[0] {
+		if b.name == targets[0] || (instance && len(targets) == 1 && targets[0].Kind() == "attribute") {
 			declType = typeText
 		}
 		sig := name
@@ -166,14 +254,26 @@ func (h *hooks) assignment(m *extract.Match) []extract.Def {
 	return out
 }
 
-func (h *hooks) bind(target, value *sitter.Node, out *[]binding) {
+func (h *hooks) bind(target, value *sitter.Node, instance bool, out *[]binding) {
 	switch target.Kind() {
 	case "identifier":
-		*out = append(*out, binding{target, value})
+		if !instance {
+			*out = append(*out, binding{target, value})
+		}
+	case "attribute":
+		if !instance {
+			return
+		}
+		object := target.ChildByFieldName("object")
+		attr := target.ChildByFieldName("attribute")
+		if object != nil && object.Kind() == "identifier" && h.f.Text(object) == "self" &&
+			attr != nil && attr.Kind() == "identifier" {
+			*out = append(*out, binding{attr, value})
+		}
 	case "list_splat_pattern":
 		for _, k := range h.f.Kids(target) {
 			if k.Node.IsNamed() {
-				h.bind(&k.Node, nil, out)
+				h.bind(&k.Node, nil, instance, out)
 			}
 		}
 	case "pattern_list", "tuple_pattern", "list_pattern":
@@ -195,7 +295,7 @@ func (h *hooks) bind(target, value *sitter.Node, out *[]binding) {
 			if len(values) == len(elems) {
 				v = values[i]
 			}
-			h.bind(e, v, out)
+			h.bind(e, v, instance, out)
 		}
 	}
 }
