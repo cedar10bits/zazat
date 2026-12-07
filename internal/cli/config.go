@@ -1,0 +1,186 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"regexp"
+
+	"github.com/spf13/pflag"
+
+	"github.com/cedar10bits/zazat/internal/definition"
+	"github.com/cedar10bits/zazat/internal/walk"
+)
+
+type options struct {
+	langs     map[string]bool
+	kinds     map[definition.Kind]bool
+	name      *regexp.Regexp
+	qualified *regexp.Regexp
+	sig       *regexp.Regexp
+	grep      *regexp.Regexp
+	in        string
+	exported  bool
+	body      bool
+}
+
+func (o *options) selected(path string) bool {
+	l := languageFor(path)
+	return l != nil && (len(o.langs) == 0 || o.langs[l.name])
+}
+
+func (o *options) match(d definition.Definition) bool {
+	if len(o.kinds) > 0 && !o.kinds[d.Kind] {
+		return false
+	}
+	if len(o.kinds) == 0 && o.in == "" && d.Kind == definition.Field {
+		return false
+	}
+	if o.exported && !d.Exported {
+		return false
+	}
+	if o.in != "" && d.Container != o.in {
+		return false
+	}
+	if o.name != nil && !o.name.MatchString(d.Name) {
+		return false
+	}
+	if o.qualified != nil && !o.qualified.MatchString(d.QualifiedName()) {
+		return false
+	}
+	if o.sig != nil && !o.sig.MatchString(d.Signature) {
+		return false
+	}
+	return true
+}
+
+type config struct {
+	args                                                         []string
+	opts                                                         *options
+	filter                                                       walk.Filter
+	format                                                       lineFormat
+	limit                                                        int
+	noLimit, jsonOutput, grepBodyNotice, fieldsHint, showVersion bool
+}
+
+func parseConfig(args []string) (config, error) {
+	fs := pflag.NewFlagSet("zazat", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	kinds := fs.StringSliceP("kind", "k", nil, "filter by kind, comma-separated: "+definition.KindNames())
+	sig := fs.String("sig", "", "signature regexp")
+	globs := fs.StringArrayP("glob", "g", nil, "path glob")
+	showVersion := fs.Bool("version", false, "show the version")
+	hidden := fs.Bool("hidden", false, "walk hidden entries")
+	maxDepth := fs.Int("max-depth", -1, "maximum depth")
+	jsonOutput := fs.Bool("json", false, "JSON Lines")
+	grep := fs.String("grep", "", "regexp matched against source lines")
+	name := fs.String("name", "", "regexp matched against the name")
+	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
+	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
+	long := fs.Bool("long", false, "include kind and qualified name with the signature")
+	noSignature := fs.Bool("no-signature", false, "show kind and qualified name without the signature")
+	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name, -Q, --sig and --grep case-insensitive")
+	exported := fs.Bool("exported", false, "only exported definitions")
+	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
+	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
+	body := fs.Bool("body", false, "print each definition's source below its line")
+	numberedBody := fs.Bool("numbered-body", false, "print each definition's source with line numbers (implies --body)")
+	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
+	noLimit := fs.Bool("no-limit", false, "remove the definition, body and matching-line limits")
+
+	if err := fs.Parse(args); err != nil {
+		return config{}, err
+	}
+	if *showVersion {
+		return config{showVersion: true}, nil
+	}
+
+	if fs.Changed("limit") {
+		if *noLimit {
+			return config{}, fmt.Errorf("--limit and --no-limit cannot be used together")
+		}
+		switch {
+		case *limit == 0:
+			return config{}, fmt.Errorf("--limit must be 1 or more; use --no-limit to remove the limit")
+		case *limit < 0:
+			return config{}, fmt.Errorf("--limit must be 1 or more")
+		}
+	}
+
+	if fs.Changed("max-depth") && *maxDepth < 0 {
+		return config{}, fmt.Errorf("--max-depth must be non-negative")
+	}
+	filter, err := walk.NewFilter(*maxDepth, *globs, *hidden)
+	if err != nil {
+		return config{}, fmt.Errorf("%v", err)
+	}
+	if fs.Changed("kind") && len(*kinds) == 0 {
+		_, err := definition.ParseKind("")
+		return config{}, fmt.Errorf("%v", err)
+	}
+	if fs.Changed("lang") && len(*langs) == 0 {
+		_, err := parseLanguage("")
+		return config{}, fmt.Errorf("%v", err)
+	}
+	opts := &options{in: *in, exported: *exported, body: *body || *numberedBody}
+	grepBodyNotice := false
+	if fs.Changed("grep") {
+		if *grep == "" {
+			return config{}, fmt.Errorf("--grep requires a non-empty regexp")
+		}
+		grepBodyNotice = opts.body
+		opts.body = false
+	}
+	if len(*kinds) > 0 {
+		opts.kinds = map[definition.Kind]bool{}
+		for _, s := range *kinds {
+			k, err := definition.ParseKind(s)
+			if err != nil {
+				return config{}, fmt.Errorf("%v", err)
+			}
+			opts.kinds[k] = true
+		}
+	}
+	if len(*langs) > 0 {
+		opts.langs = map[string]bool{}
+		for _, s := range *langs {
+			l, err := parseLanguage(s)
+			if err != nil {
+				return config{}, fmt.Errorf("%v", err)
+			}
+			opts.langs[l] = true
+		}
+	}
+	if opts.sig, err = compile("--sig", *sig, *ignoreCase); err != nil {
+		return config{}, fmt.Errorf("%v", err)
+	}
+	if opts.name, err = compile("--name", *name, *ignoreCase); err != nil {
+		return config{}, fmt.Errorf("%v", err)
+	}
+	if opts.qualified, err = compile("--qualified", *qualified, *ignoreCase); err != nil {
+		return config{}, fmt.Errorf("%v", err)
+	}
+
+	if opts.grep, err = compile("--grep", *grep, *ignoreCase); err != nil {
+		return config{}, fmt.Errorf("%v", err)
+	}
+	if opts.grep != nil && !fs.Changed("limit") {
+		*limit = defaultGrepLimit
+	}
+
+	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, noLimit: *noLimit, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
+}
+
+func compile(flag, pattern string, ignoreCase bool) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, nil
+	}
+	if ignoreCase {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("invalid regexp for %s: %w", flag, err)
+	}
+	return re, nil
+}
