@@ -19,7 +19,7 @@ func TestGlobRules(t *testing.T) {
 		{[]string{"ignored.go"}, []string{"."}, nil},
 	}
 	for _, tc := range cases {
-		f, err := NewFilter(-1, tc.globs)
+		f, err := NewFilter(-1, tc.globs, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +49,7 @@ func TestLinePathsAndStreaming(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	f, _ := NewFilter(-1, nil)
+	f, _ := NewFilter(-1, nil, false)
 	var got []string
 	p.Walk(goOnly, f, func(path string, lines []definition.LineRange) {
 		got = append(got, filepath.Base(path))
@@ -72,7 +72,7 @@ func TestGlobMatchesDirectoryName(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatal(errs)
 	}
-	filter, err := NewFilter(-1, []string{"cli"})
+	filter, err := NewFilter(-1, []string{"cli"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +84,33 @@ func TestGlobMatchesDirectoryName(t *testing.T) {
 	sort.Strings(got)
 	if strings.Join(got, ",") != "cli/a.go,cli/sub/b.go" {
 		t.Fatal(got)
+	}
+}
+
+func TestHiddenAndExclude(t *testing.T) {
+	root := repo(t, map[string]string{".git/info/exclude": "skip.go\nkeep.go\n", ".git/secret.go": "", ".gitignore": "!keep.go\n.hidden/ignored.go\n", ".hidden/a.go": "", ".hidden/ignored.go": "", "skip.go": "", "keep.go": "", "plain.go": ""})
+	for _, tc := range []struct {
+		hidden bool
+		want   string
+	}{{false, "keep.go,plain.go"}, {true, ".hidden/a.go,keep.go,plain.go"}} {
+		p, errs := Prepare(root, nil, goOnly)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		f, err := NewFilter(-1, nil, tc.hidden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		if errs := p.Walk(goOnly, f, func(path string, _ []definition.LineRange) {
+			rel, _ := filepath.Rel(root, path)
+			got = append(got, filepath.ToSlash(rel))
+		}); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		sort.Strings(got)
+		if strings.Join(got, ",") != tc.want {
+			t.Errorf("hidden=%v: %v", tc.hidden, got)
+		}
 	}
 }

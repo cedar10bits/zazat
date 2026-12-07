@@ -6,7 +6,7 @@ A CLI that lists and searches definitions (functions, methods, types, fields, co
 go install .
 ```
 
-By default the output is one definition per line: `path:start-end  [container] signature`. Directories are walked recursively, honoring `.gitignore`.
+By default the output is one definition per line: `path:start-end  [container] signature`. Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`. Hidden files are included with `--hidden`.
 
 ## Find by name
 

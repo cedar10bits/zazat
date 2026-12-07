@@ -149,11 +149,12 @@ type Filter struct {
 	maxDepth int
 	patterns []gitignore.Pattern
 	positive bool
+	hidden   bool
 }
 
 // NewFilter validates globs and sets the traversal depth; -1 means unlimited.
-func NewFilter(maxDepth int, globs []string) (Filter, error) {
-	f := Filter{maxDepth: maxDepth}
+func NewFilter(maxDepth int, globs []string, hidden bool) (Filter, error) {
+	f := Filter{maxDepth: maxDepth, hidden: hidden}
 	for _, glob := range globs {
 		pattern := strings.TrimPrefix(glob, "!")
 		if strings.Trim(pattern, "/") == "" || strings.ContainsAny(pattern, "{}") {
@@ -257,7 +258,7 @@ func walkDir(start string, supported func(string) bool, filter Filter, send func
 		rel, _ := filepath.Rel(repo, start)
 		parts := splitRel(rel)
 		for i := range parts {
-			inherited = append(inherited, readPatterns(filepath.Join(append([]string{repo}, parts[:i]...)...), parts[:i])...)
+			inherited = append(inherited, dirPatterns(filepath.Join(append([]string{repo}, parts[:i]...)...), parts[:i])...)
 		}
 		if len(parts) > 0 && gitignore.NewMatcher(inherited).Match(parts, true) {
 			inherited = nil
@@ -275,7 +276,7 @@ func walkDir(start string, supported func(string) bool, filter Filter, send func
 		}
 		rel, _ := filepath.Rel(base, dir)
 		domain := splitRel(rel)
-		patterns = append(patterns[:len(patterns):len(patterns)], readPatterns(dir, domain)...)
+		patterns = append(patterns[:len(patterns):len(patterns)], dirPatterns(dir, domain)...)
 		matcher := gitignore.NewMatcher(patterns)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -284,7 +285,7 @@ func walkDir(start string, supported func(string) bool, filter Filter, send func
 		}
 		for _, e := range entries {
 			name := e.Name()
-			if strings.HasPrefix(name, ".") || e.Type()&fs.ModeSymlink != 0 {
+			if name == ".git" || (!filter.hidden && strings.HasPrefix(name, ".")) || e.Type()&fs.ModeSymlink != 0 {
 				continue
 			}
 			full := filepath.Join(dir, name)
@@ -324,10 +325,37 @@ func splitRel(rel string) []string {
 	return strings.Split(filepath.ToSlash(rel), "/")
 }
 
-// readPatterns parses dir/.gitignore. go-git's ParsePattern treats only "[^"
-// as bracket negation (it delegates to filepath.Match), so "[!" is rewritten.
-func readPatterns(dir string, domain []string) []gitignore.Pattern {
-	f, err := os.Open(filepath.Join(dir, ".gitignore"))
+func dirPatterns(dir string, domain []string) []gitignore.Pattern {
+	var patterns []gitignore.Pattern
+	gitdir := filepath.Join(dir, ".git")
+	if info, err := os.Stat(gitdir); err == nil {
+		if !info.IsDir() {
+			data, err := os.ReadFile(gitdir)
+			if err != nil || !strings.HasPrefix(string(data), "gitdir: ") {
+				gitdir = ""
+			} else {
+				gitdir = strings.TrimSpace(strings.TrimPrefix(string(data), "gitdir: "))
+				if !filepath.IsAbs(gitdir) {
+					gitdir = filepath.Join(dir, gitdir)
+				}
+			}
+		}
+		if gitdir != "" {
+			if data, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
+				common := strings.TrimSpace(string(data))
+				if !filepath.IsAbs(common) {
+					common = filepath.Join(gitdir, common)
+				}
+				gitdir = common
+			}
+			patterns = append(patterns, readPatterns(filepath.Join(gitdir, "info", "exclude"), domain)...)
+		}
+	}
+	return append(patterns, readPatterns(filepath.Join(dir, ".gitignore"), domain)...)
+}
+
+func readPatterns(path string, domain []string) []gitignore.Pattern {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
@@ -344,4 +372,5 @@ func readPatterns(dir string, domain []string) []gitignore.Pattern {
 	return out
 }
 
+// go-git's filepath.Match recognizes "[^" rather than Git's "[!" negation.
 func normalizePattern(pattern string) string { return strings.ReplaceAll(pattern, "[!", "[^") }

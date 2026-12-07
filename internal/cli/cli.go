@@ -156,8 +156,8 @@ func helpText() string {
 Usage: zazat [PATH[:LINE[-END]]...] [OPTIONS]
 
 PATH is a file or directory (default "."); append :LINE[-END] to select a range.
-Directories are walked
-recursively and follow .gitignore. Output is one definition per line:
+Directories are walked recursively, skipping hidden entries and .gitignore matches.
+Output is one definition per line:
   path:start-end  [container] signature
 start is the declaration line (decorators included); --doc moves it to the doc comment.
 Container is omitted if absent or known from --in or the signature.
@@ -168,6 +168,7 @@ Options:
       --sig REGEX        regexp matched against the signature
   -g, --glob GLOB        path glob; '!...' excludes (repeatable)
       --max-depth N      maximum depth (1: direct children only)
+      --hidden           also walk hidden files and directories (.git is always skipped)
       --json             JSON Lines output; use --no-limit with jq
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
@@ -204,6 +205,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	sig := fs.String("sig", "", "signature regexp")
 	globs := fs.StringArrayP("glob", "g", nil, "path glob")
 	maxDepth := fs.Int("max-depth", -1, "maximum depth")
+	hidden := fs.Bool("hidden", false, "walk hidden entries")
 	jsonOutput := fs.Bool("json", false, "JSON Lines")
 	grep := fs.String("grep", "", "regexp matched against source lines")
 	name := fs.String("name", "", "regexp matched against the name")
@@ -249,7 +251,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	if fs.Changed("max-depth") && *maxDepth < 0 {
 		return fail("--max-depth must be non-negative")
 	}
-	filter, err := walk.NewFilter(*maxDepth, *globs)
+	filter, err := walk.NewFilter(*maxDepth, *globs, *hidden)
 	if err != nil {
 		return fail("%v", err)
 	}

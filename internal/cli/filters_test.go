@@ -252,3 +252,12 @@ func TestLinePathCleanedDirectory(t *testing.T) {
 		t.Fatalf("%d %q", code, err)
 	}
 }
+
+func TestHiddenFlagTraversal(t *testing.T) {
+	root := project(t, map[string]string{".gitignore": ".ignored.go\n", ".ignored.go": "package p\nfunc Ignored() {}\n", ".hidden.go": "package p\nfunc Hidden() {}\n", ".git/secret.go": "package p\nfunc Secret() {}\n", "main.go": "package p\nfunc Main() {}\n"})
+	out, stderr, code := run(t, root, "--hidden", "--no-signature")
+	if code != 0 || stderr != "" {
+		t.Fatal(code, stderr)
+	}
+	expectLines(t, out, ".hidden.go:2-2  function  Hidden", "main.go:2-2  function  Main")
+}
