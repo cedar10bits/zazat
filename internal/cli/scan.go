@@ -162,6 +162,7 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 		go func(res *scanResult) {
 			defer wg.Done()
 			extractors := map[*language]extractor{}
+			var lower []byte
 			defer func() {
 				for _, e := range extractors {
 					if e != nil {
@@ -202,6 +203,9 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 				src, err := os.ReadFile(abs)
 				if err != nil {
 					res.errs = append(res.errs, err)
+					continue
+				}
+				if opts.prefilter != nil && file.lines == nil && !opts.prefilter.admits(src, &lower) {
 					continue
 				}
 				var matches []match

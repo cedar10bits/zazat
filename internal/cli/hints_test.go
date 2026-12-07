@@ -113,7 +113,7 @@ func TestAmbiguityNoticeCountsDistinctContainers(t *testing.T) {
 }
 
 func TestHintsOrder(t *testing.T) {
-	root := project(t, map[string]string{"a.go": hintsGo, "bad.go": "package p\nfunc (\n"})
+	root := project(t, map[string]string{"a.go": hintsGo, "bad.go": "package p\nfunc (\n// Open\n"})
 	_, stderr, _ := run(t, root, "--name", "^Open$", "--limit", "1", "--no-signature")
 	want := []string{"zazat: showing 1 of 2", "zazat: Open is defined in 2 containers", "zazat: warning: syntax errors"}
 	last := -1

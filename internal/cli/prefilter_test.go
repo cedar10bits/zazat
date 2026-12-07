@@ -1,0 +1,222 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/cedar10bits/zazat/internal/definition"
+	"github.com/cedar10bits/zazat/internal/walk"
+)
+
+func TestPrefilterLiterals(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		want    []literal
+	}{
+		{"^Parse", []literal{{"Parse", false}}},
+		{"Parse|Format", []literal{{"Parse", false}, {"Format", false}}},
+		{"abc|abd", []literal{{"ab", false}}},
+		{"foo|.*", nil},
+		{"(foo)?bar", []literal{{"bar", false}}},
+		{"(foo)*", nil},
+		{"(foo)+", []literal{{"foo", false}}},
+		{"x{0,3}", nil},
+		{"(abc){2}", []literal{{"abc", false}}},
+		{"[Pp]arse", []literal{{"parse", true}}},
+		{"(?i)parse", []literal{{"par", true}}},
+		{"(?i)k", nil},
+		{"(?i)é", nil},
+		{"(?i)ſ", nil},
+		{`Reader\.Read`, []literal{{"Reader", false}}},
+		{`\x{FFFD}abc`, []literal{{"abc", false}}},
+		{"パース", []literal{{"パース", false}}},
+		{"[^x]", nil},
+		{"(foo|bar)baz", []literal{{"baz", false}}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			p := newPrefilter(regexp.MustCompile(tc.pattern), nil, "")
+			var got []literal
+			if p != nil {
+				got = p.clauses[0]
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrefilterInClause(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want *prefilter
+	}{
+		{"Outer.Inner", &prefilter{clauses: [][]literal{{{text: "Inner"}}}}},
+		{"Outer.", nil},
+		{"Foo", &prefilter{clauses: [][]literal{{{text: "Foo"}}}}},
+	} {
+		if got := newPrefilter(nil, nil, tc.in); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("prefilter for --in %q = %+v, want %+v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestPrefilterAdmits(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		source  string
+		want    bool
+	}{
+		{"^Parse", "func Parse() {}", true},
+		{"^Parse", "func PARSE() {}", false},
+		{"Parse|Format", "func Format() {}", true},
+		{"Parse|Format", "func Read() {}", false},
+		{"[Pp]arse", "func PARSE() {}", true},
+		{"[Pp]arse", "func Read() {}", false},
+	} {
+		p := newPrefilter(regexp.MustCompile(tc.pattern), nil, "")
+		if p == nil {
+			t.Fatalf("%q did not produce a prefilter", tc.pattern)
+		}
+		var lower []byte
+		if got := p.admits([]byte(tc.source), &lower); got != tc.want {
+			t.Errorf("prefilter for %q admits %q = %t, want %t", tc.pattern, tc.source, got, tc.want)
+		}
+	}
+}
+
+func TestPrefilterScan(t *testing.T) {
+	root := project(t, map[string]string{
+		"nested.py": "class Outer:\n    class Inner:\n        def run(self):\n            return 42\n",
+		"hint.py":   "class Other:\n    def Foo(self): pass\n",
+		"other.py":  "class Other:\n    def unrelated(self): pass\n",
+		"names.go":  "\ufeffpackage p\r\nfunc Parſe() {}\r\nfunc FOO() {}\r\n",
+		"upper.go":  "package p\nfunc PARSE() {}\n",
+		"fold.go":   "package p\nfunc K() {}\nfunc ſ() {}\n",
+	})
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"nested container", []string{"--in", "Outer.Inner", "--name", "^run$"}},
+		{"qualified", []string{"-Q", `^Outer\.Inner\.run$`}},
+		{"both regexes", []string{"--name", "^run$", "-Q", `Inner\.run$`}},
+		{"no literal", []string{"--name", ".*"}},
+		{"Unicode fold", []string{"--name", "^Parse$", "-i"}},
+		{"ASCII fold", []string{"--name", "foo", "-i"}},
+		{"mixed fold", []string{"upper.go", "--name", "[Pp]arse"}},
+		{"Kelvin fold", []string{"fold.go", "--name", "^k$", "-i"}},
+		{"long s fold", []string{"fold.go", "--name", "^s$", "-i"}},
+		{"container hint", []string{"--in", "Foo", "--name", "bar"}},
+		{"container exists", []string{"--in", "Outer.Inner", "--name", "absent"}},
+		{"line notices", []string{"nested.py:3", "other.py:80", "--name", "absent"}},
+		{"body", []string{"--name", "Parſe", "--body"}},
+		{"grep", []string{"--grep", "return", "--name", "run"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseConfig(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, errs := walk.Prepare(root, cfg.args, supported)
+			if errs != nil {
+				t.Fatal(errs)
+			}
+			got := scan(plan, root, cfg.opts, cfg.filter)
+			cfg.opts.prefilter = nil
+			want := scan(plan, root, cfg.opts, cfg.filter)
+			sortResults(got.defs)
+			sortResults(want.defs)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("filtered scan = %+v\nunfiltered scan = %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestPrefilterSyntaxWarning(t *testing.T) {
+	root := project(t, map[string]string{
+		"skipped.go": "package p\nfunc (\n",
+		"parsed.go":  "package p\nfunc (\n// target\n",
+	})
+	stdout, stderr, code := run(t, root, "--name", "target")
+	if stdout != "" || code != 1 || !strings.Contains(stderr, "syntax errors in 1 file") ||
+		!strings.Contains(stderr, "parsed.go") || strings.Contains(stderr, "skipped.go") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestPrefilterNamesInFixtures(t *testing.T) {
+	checkNamesInSource(t, "../golang/testdata", "../python/testdata", "../jsts/testdata")
+}
+
+func TestPrefilterNamesInCorpora(t *testing.T) {
+	for _, env := range []string{"ZAZAT_TEST_GO_CORPUS", "ZAZAT_TEST_PYTHON_CORPUS", "ZAZAT_TEST_NODE_CORPUS"} {
+		t.Run(env, func(t *testing.T) {
+			root := os.Getenv(env)
+			if root == "" {
+				t.Skipf("set %s to a source directory", env)
+			}
+			checkNamesInSource(t, root)
+		})
+	}
+}
+
+func checkNamesInSource(t *testing.T, roots ...string) {
+	t.Helper()
+	extractors := map[*language]extractor{}
+	definitions := 0
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			lang := languageFor(path)
+			if !entry.Type().IsRegular() || lang == nil {
+				return nil
+			}
+			ex := extractors[lang]
+			if ex == nil {
+				ex, err = lang.new()
+				if err != nil {
+					return err
+				}
+				extractors[lang] = ex
+				t.Cleanup(ex.Close)
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			defs, err := ex.Extract(path, src)
+			if err != nil && !errors.Is(err, definition.ErrSyntax) {
+				return err
+			}
+			definitions += len(defs)
+			for _, d := range defs {
+				if !bytes.Contains(src, []byte(d.Name)) {
+					t.Errorf("%s:%d: name %q missing from source", path, d.StartLine, d.Name)
+				}
+				for segment := range strings.SplitSeq(d.Container, ".") {
+					if !bytes.Contains(src, []byte(segment)) {
+						t.Errorf("%s:%d: segment %q of %q missing from source", path, d.StartLine, segment, d.Container)
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if definitions == 0 {
+		t.Fatal("no definitions checked")
+	}
+}

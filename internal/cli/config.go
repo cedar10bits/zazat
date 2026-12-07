@@ -16,6 +16,7 @@ type options struct {
 	kinds     map[definition.Kind]bool
 	name      *regexp.Regexp
 	qualified *regexp.Regexp
+	prefilter *prefilter
 	sig       *regexp.Regexp
 	grep      *regexp.Regexp
 	in        string
@@ -160,6 +161,8 @@ func parseConfig(args []string) (config, error) {
 	if opts.qualified, err = compile("--qualified", *qualified, *ignoreCase); err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}
+
+	opts.prefilter = newPrefilter(opts.name, opts.qualified, opts.in)
 
 	if opts.grep, err = compile("--grep", *grep, *ignoreCase); err != nil {
 		return config{}, fmt.Errorf("%v", err)
