@@ -2,315 +2,317 @@
 package golang
 
 import (
-	_ "embed"
-	"unicode"
-	"unicode/utf8"
-
-	sitter "github.com/tree-sitter/go-tree-sitter"
-	tsgo "github.com/tree-sitter/tree-sitter-go/bindings/go"
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/scanner"
+	"go/token"
+	"slices"
+	"sort"
 
 	"github.com/cedar10bits/zazat/internal/definition"
-	"github.com/cedar10bits/zazat/internal/extract"
+	"github.com/cedar10bits/zazat/internal/srctext"
 )
 
-//go:embed go.scm
-var queryText string
+type Extractor struct{}
 
-var spec = &extract.Spec{
-	Language: "go",
-	Grammar:  tsgo.Language(),
-	Query:    queryText,
-	Atoms:    []string{"interpreted_string_literal", "raw_string_literal", "rune_literal"},
-	Skip:     []string{"comment", "\n"},
-	Collapse: map[string]string{"struct_type": "struct{…}", "interface_type": "interface{…}"},
-	Brackets: "()[]",
-	NewHooks: func(f *extract.File) extract.Hooks {
-		return &hooks{f: f, grouped: map[uintptr]bool{}, constSources: map[uintptr]map[uintptr]*sitter.Node{}}
-	},
+func New() *Extractor { return &Extractor{} }
+
+func (*Extractor) Close() {}
+
+type sourceRange struct{ start, end token.Pos }
+
+type entry struct {
+	definition.Definition
+	namePos token.Pos
 }
 
-func New() (*extract.Extractor, error) { return extract.New(spec) }
-
-type hooks struct {
-	f            *extract.File
-	grouped      map[uintptr]bool
-	constSources map[uintptr]map[uintptr]*sitter.Node
+type source struct {
+	path     string
+	src      []byte
+	file     *token.File
+	comments []sourceRange
+	entries  []entry
 }
 
-func exported(name string) bool {
-	first, _ := utf8.DecodeRuneInString(name)
-	return unicode.IsUpper(first)
+func (*Extractor) Extract(path string, src []byte) ([]definition.Definition, error) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, path, src, parser.ParseComments|parser.SkipObjectResolution|parser.AllErrors)
+	if file == nil || !file.Package.IsValid() {
+		if triviaOnly(src) {
+			return nil, nil
+		}
+		return nil, definition.ErrSyntax
+	}
+	s := source{path: path, src: src, file: files.File(file.Package)}
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			start := s.file.Offset(comment.Pos())
+			end := start + commentEnd(src[start:])
+			s.comments = append(s.comments, sourceRange{comment.Pos(), s.file.Pos(end)})
+		}
+	}
+	for _, decl := range file.Decls {
+		switch decl := decl.(type) {
+		case *ast.FuncDecl:
+			s.funcDecl(decl)
+		case *ast.GenDecl:
+			s.genDecl(decl)
+		}
+	}
+	slices.SortStableFunc(s.entries, func(a, b entry) int {
+		if a.StartLine != b.StartLine {
+			return a.StartLine - b.StartLine
+		}
+		return int(a.namePos - b.namePos)
+	})
+	var defs []definition.Definition
+	if len(s.entries) != 0 {
+		defs = make([]definition.Definition, len(s.entries))
+		for i, entry := range s.entries {
+			defs[i] = entry.Definition
+		}
+	}
+	if err != nil {
+		return defs, definition.ErrSyntax
+	}
+	return defs, nil
 }
 
-func (h *hooks) def(name *sitter.Node, kind definition.Kind, subkind, sig, declType string, rng *sitter.Node) extract.Def {
-	return extract.Def{Name: name, Kind: kind, Subkind: subkind, Signature: sig, DeclaredType: declType, Exported: exported(h.f.Text(name)), Range: rng}
+func triviaOnly(src []byte) bool {
+	var scan scanner.Scanner
+	scan.Init(token.NewFileSet().AddFile("", -1, len(src)), src, nil, 0)
+	_, tok, _ := scan.Scan()
+	return tok == token.EOF && scan.ErrorCount == 0
 }
 
-func (h *hooks) Define(m *extract.Match) []extract.Def {
-	n := m.Node
-	switch n.Kind() {
-	case "function_declaration":
-		return []extract.Def{h.def(m.Name, definition.Function, "function", h.head(n), "", nil)}
-	case "method_declaration":
-		return h.method(m)
-	case "type_spec", "type_alias":
-		return h.typeSpec(m)
-	case "field_declaration":
-		return h.field(n)
-	case "method_elem":
-		return []extract.Def{h.def(m.Name, definition.Method, "interface_method", h.f.RenderNode(n), "", nil)}
-	case "const_spec":
-		return h.constSpec(m)
-	case "var_spec":
-		return h.varSpec(m)
+// Read the comment end from the source because the scanner strips carriage returns.
+func commentEnd(src []byte) int {
+	if bytes.HasPrefix(src, []byte("//")) {
+		if end := bytes.IndexByte(src, '\n'); end >= 0 {
+			return end
+		}
+	} else if end := bytes.Index(src[2:], []byte("*/")); end >= 0 {
+		return end + 4
+	}
+	return len(src)
+}
+
+func validName(name *ast.Ident) bool {
+	return name != nil && name.Name != "" && name.Name != "_"
+}
+
+func (s *source) validRange(r sourceRange) bool {
+	start := s.file.Pos(0)
+	return r.start >= start && r.end > r.start && r.end <= start+token.Pos(len(s.src))
+}
+
+func (s *source) add(name *ast.Ident, r sourceRange, kind definition.Kind, subkind, container, sig, typ string) {
+	if !validName(name) || !s.validRange(r) || name.Pos() < r.start || name.End() > r.end {
+		return
+	}
+	// Use physical positions to ignore //line directives.
+	start := s.file.PositionFor(r.start, false)
+	s.entries = append(s.entries, entry{
+		namePos:              name.Pos(),
+		Kind:                 kind,
+		Subkind:              subkind,
+		Name:                 name.Name,
+		Container:            container,
+		ContainerInSignature: subkind == "method",
+		Signature:            sig,
+		DeclaredType:         typ,
+		Exported:             name.IsExported(),
+		Language:             "go",
+		Path:                 s.path,
+		StartLine:            start.Line,
+		EndLine:              s.file.PositionFor(r.end-1, false).Line,
+		DocStartLine:         s.docStart(r.start, start),
+	})
+}
+
+func (s *source) docStart(at token.Pos, pos token.Position) int {
+	i := sort.Search(len(s.comments), func(i int) bool { return s.comments[i].end > at })
+	for j := i - 1; j >= 0; j-- {
+		comment := s.comments[j]
+		start := s.file.PositionFor(comment.start, false)
+		if start.Column != pos.Column || !srctext.StartsOwnLine(s.src, start.Offset) ||
+			!srctext.Blank(s.src[s.file.Offset(comment.end):pos.Offset], 1) {
+			break
+		}
+		pos = start
+	}
+	return pos.Line
+}
+
+func (s *source) funcDecl(decl *ast.FuncDecl) {
+	end := min(decl.End(), s.file.Pos(len(s.src)))
+	headEnd := end
+	if decl.Body != nil {
+		headEnd = decl.Body.Pos()
+	}
+	kind, subkind, container := definition.Function, "function", ""
+	if decl.Recv != nil {
+		if len(decl.Recv.List) == 0 {
+			return
+		}
+		name := baseType(decl.Recv.List[0].Type)
+		if name == nil {
+			return
+		}
+		kind, subkind, container = definition.Method, "method", name.Name
+	}
+	sig := s.render(decl, sourceRange{decl.Pos(), headEnd})
+	s.add(decl.Name, sourceRange{decl.Pos(), end}, kind, subkind, container, sig, "")
+}
+
+func baseType(typ ast.Expr) *ast.Ident {
+	switch typ := typ.(type) {
+	case *ast.Ident:
+		return typ
+	case *ast.SelectorExpr:
+		return typ.Sel
+	case *ast.StarExpr:
+		return baseType(typ.X)
+	case *ast.ParenExpr:
+		return baseType(typ.X)
+	case *ast.IndexExpr:
+		return baseType(typ.X)
+	case *ast.IndexListExpr:
+		return baseType(typ.X)
 	}
 	return nil
 }
 
-func (h *hooks) head(n *sitter.Node) string {
-	to := n.EndByte()
-	if body := n.ChildByFieldName("body"); body != nil {
-		to = body.StartByte()
-	}
-	return h.f.Render(n, n.StartByte(), to)
-}
-
-// method implements J15.
-func (h *hooks) method(m *extract.Match) []extract.Def {
-	recv := m.Node.ChildByFieldName("receiver")
-	if recv == nil {
-		return nil
-	}
-	param := h.f.Child(recv, "parameter_declaration")
-	if param == nil {
-		return nil
-	}
-	t := param.ChildByFieldName("type")
-	if t == nil {
-		return nil
-	}
-	container := h.baseTypeName(t)
-	if container == "" {
-		return nil
-	}
-	d := h.def(m.Name, definition.Method, "method", h.head(m.Node), "", nil)
-	d.Container = container
-	d.ContainerInSignature = true
-	return []extract.Def{d}
-}
-
-func (h *hooks) baseTypeName(n *sitter.Node) string {
-	switch n.Kind() {
-	case "type_identifier":
-		return h.f.Text(n)
-	case "qualified_type":
-		if name := n.ChildByFieldName("name"); name != nil {
-			return h.f.Text(name)
+func (s *source) genDecl(decl *ast.GenDecl) {
+	var constSource *ast.ValueSpec
+	for _, spec := range decl.Specs {
+		r := sourceRange{spec.Pos(), spec.End()}
+		if !decl.Lparen.IsValid() {
+			r = sourceRange{decl.Pos(), decl.End()}
 		}
-	case "generic_type":
-		if t := n.ChildByFieldName("type"); t != nil {
-			return h.baseTypeName(t)
-		}
-	case "pointer_type", "parenthesized_type":
-		if n.NamedChildCount() > 0 {
-			return h.baseTypeName(n.NamedChild(0))
-		}
-	}
-	return ""
-}
-
-// rangeOf implements the Go part of J16.
-func (h *hooks) rangeOf(m *extract.Match) *sitter.Node {
-	decl, ok := m.Captures["decl"]
-	if !ok {
-		return m.Node
-	}
-	grouped, ok := h.grouped[decl.Id()]
-	if !ok {
-		for _, k := range h.f.Kids(&decl) {
-			if kind := k.Node.Kind(); kind == "(" || kind == "var_spec_list" {
-				grouped = true
-			}
-		}
-		h.grouped[decl.Id()] = grouped
-	}
-	if grouped {
-		return m.Node
-	}
-	return &decl
-}
-
-func (h *hooks) typeSpec(m *extract.Match) []extract.Def {
-	spec := m.Node
-	typ := spec.ChildByFieldName("type")
-	if typ == nil {
-		return nil
-	}
-	subkind := "defined_type"
-	to := spec.EndByte()
-	switch {
-	case spec.Kind() == "type_alias":
-		subkind = "type_alias"
-	case typ.Kind() == "struct_type":
-		subkind = "struct"
-	case typ.Kind() == "interface_type":
-		subkind = "interface"
-	}
-	if (typ.Kind() == "struct_type" || typ.Kind() == "interface_type") && typ.ChildCount() > 0 {
-		to = typ.Child(0).EndByte()
-	}
-	sig := "type " + h.f.Render(spec, spec.StartByte(), to)
-	return []extract.Def{h.def(m.Name, definition.Type, subkind, sig, "", h.rangeOf(m))}
-}
-
-func (h *hooks) names(n *sitter.Node) []*sitter.Node {
-	var out []*sitter.Node
-	for _, k := range h.f.Kids(n) {
-		if k.Field == "name" && k.Node.IsNamed() {
-			out = append(out, &k.Node)
-		}
-	}
-	return out
-}
-
-func (h *hooks) field(f *sitter.Node) []extract.Def {
-	typ := f.ChildByFieldName("type")
-	if typ == nil {
-		return nil
-	}
-	names := h.names(f)
-	if len(names) == 0 {
-		return h.embedded(f, typ)
-	}
-	typeText := h.f.RenderNode(typ)
-	var out []extract.Def
-	for _, n := range names {
-		out = append(out, h.def(n, definition.Field, "field", h.f.Text(n)+" "+typeText, typeText, nil))
-	}
-	return out
-}
-
-// embedded implements J7.
-func (h *hooks) embedded(f, typ *sitter.Node) []extract.Def {
-	if h.baseTypeName(typ) == "" {
-		return nil
-	}
-	sig := h.f.Render(f, f.StartByte(), typ.EndByte())
-	name := typ
-	for name.Kind() == "generic_type" {
-		t := name.ChildByFieldName("type")
-		if t == nil {
-			break
-		}
-		name = t
-	}
-	if name.Kind() == "qualified_type" {
-		if n := name.ChildByFieldName("name"); n != nil {
-			name = n
-		}
-	}
-	return []extract.Def{h.def(name, definition.Field, "embedded_field", sig, sig, nil)}
-}
-
-// constSource implements J10: the spec whose type and values apply to spec,
-// i.e. itself or the nearest preceding spec with a type or value.
-func (h *hooks) constSource(m *extract.Match) *sitter.Node {
-	decl, ok := m.Captures["decl"]
-	if !ok {
-		return m.Node
-	}
-	sources, ok := h.constSources[decl.Id()]
-	if !ok {
-		sources = map[uintptr]*sitter.Node{}
-		var last *sitter.Node
-		for _, k := range h.f.Kids(&decl) {
-			if k.Node.Kind() != "const_spec" {
-				continue
-			}
-			if k.Node.ChildByFieldName("type") != nil || k.Node.ChildByFieldName("value") != nil {
-				last = &k.Node
-			}
-			sources[k.Node.Id()] = last
-		}
-		h.constSources[decl.Id()] = sources
-	}
-	return sources[m.Node.Id()]
-}
-
-func (h *hooks) constSpec(m *extract.Match) []extract.Def {
-	names := h.names(m.Node)
-	source := h.constSource(m)
-	var typeText string
-	var values []*sitter.Node
-	hasValue := false
-	if source != nil {
-		if t := source.ChildByFieldName("type"); t != nil {
-			typeText = h.f.RenderNode(t)
-		}
-		if v := source.ChildByFieldName("value"); v != nil {
-			hasValue = true
-			for _, k := range h.f.Kids(v) {
-				if k.Node.IsNamed() && k.Node.Kind() != "comment" {
-					values = append(values, &k.Node)
+		switch spec := spec.(type) {
+		case *ast.TypeSpec:
+			s.typeSpec(spec, r)
+		case *ast.ValueSpec:
+			if decl.Tok == token.CONST {
+				if spec.Type != nil || len(spec.Values) != 0 {
+					constSource = spec
 				}
+				s.constSpec(spec, constSource, r)
+			} else if decl.Tok == token.VAR {
+				s.varSpec(spec, r)
 			}
 		}
 	}
-	rng := h.rangeOf(m)
-	var out []extract.Def
-	for i, n := range names {
-		sig := "const " + h.f.Text(n)
-		if typeText != "" {
-			sig += " " + typeText
+}
+
+func (s *source) typeSpec(spec *ast.TypeSpec, r sourceRange) {
+	if !validName(spec.Name) || spec.Type == nil || !s.validRange(r) {
+		return
+	}
+	subkind, headEnd := "defined_type", spec.End()
+	switch typ := spec.Type.(type) {
+	case *ast.StructType:
+		subkind, headEnd = "struct", typ.Struct+token.Pos(len("struct"))
+	case *ast.InterfaceType:
+		subkind, headEnd = "interface", typ.Interface+token.Pos(len("interface"))
+	}
+	if spec.Assign.IsValid() {
+		subkind = "type_alias"
+	}
+	sig := "type " + s.render(spec, sourceRange{spec.Pos(), headEnd})
+	s.add(spec.Name, r, definition.Type, subkind, "", sig, "")
+	switch typ := spec.Type.(type) {
+	case *ast.StructType:
+		s.structFields(typ.Fields, spec.Name.Name)
+	case *ast.InterfaceType:
+		s.interfaceMethods(typ.Methods, spec.Name.Name)
+	}
+}
+
+func (s *source) structFields(fields *ast.FieldList, container string) {
+	if fields == nil {
+		return
+	}
+	for _, field := range fields.List {
+		r := sourceRange{field.Pos(), field.End()}
+		typ := s.renderNode(field.Type)
+		if len(field.Names) == 0 {
+			s.add(baseType(field.Type), r, definition.Field, "embedded_field", container, typ, typ)
 		}
-		if hasValue {
-			if len(values) == len(names) && isLiteral(h.f, values[i]) {
-				sig += " = " + h.f.RenderNode(values[i])
-			} else {
-				sig += " = …"
+		for _, name := range field.Names {
+			s.add(name, r, definition.Field, "field", container, name.Name+" "+typ, typ)
+		}
+	}
+}
+
+func (s *source) interfaceMethods(methods *ast.FieldList, container string) {
+	if methods == nil {
+		return
+	}
+	for _, field := range methods.List {
+		if _, ok := field.Type.(*ast.FuncType); !ok {
+			continue
+		}
+		for _, name := range field.Names {
+			s.add(name, sourceRange{field.Pos(), field.End()}, definition.Method, "interface_method", container, s.renderNode(field), "")
+		}
+	}
+}
+
+func (s *source) constSpec(spec, valueSource *ast.ValueSpec, r sourceRange) {
+	var typ string
+	var values []ast.Expr
+	if valueSource != nil {
+		typ = s.renderNode(valueSource.Type)
+		values = valueSource.Values
+	}
+	for i, name := range spec.Names {
+		sig := declarationSignature("const", name.Name, typ)
+		if len(values) != 0 {
+			value := "…"
+			if len(values) == len(spec.Names) && s.isLiteral(values[i]) {
+				value = s.renderNode(values[i])
 			}
+			sig += " = " + value
 		}
-		out = append(out, h.def(n, definition.Constant, "const", sig, typeText, rng))
+		s.add(name, r, definition.Constant, "const", "", sig, typ)
 	}
-	return out
 }
 
-func (h *hooks) varSpec(m *extract.Match) []extract.Def {
-	var typeText string
-	if t := m.Node.ChildByFieldName("type"); t != nil {
-		typeText = h.f.RenderNode(t)
+func (s *source) varSpec(spec *ast.ValueSpec, r sourceRange) {
+	typ := s.renderNode(spec.Type)
+	for _, name := range spec.Names {
+		sig := declarationSignature("var", name.Name, typ)
+		s.add(name, r, definition.Variable, "var", "", sig, typ)
 	}
-	rng := h.rangeOf(m)
-	var out []extract.Def
-	for _, n := range h.names(m.Node) {
-		sig := "var " + h.f.Text(n)
-		if typeText != "" {
-			sig += " " + typeText
-		}
-		out = append(out, h.def(n, definition.Variable, "var", sig, typeText, rng))
-	}
-	return out
 }
 
-// isLiteral implements J11.
-func isLiteral(f *extract.File, n *sitter.Node) bool {
-	switch n.Kind() {
-	case "int_literal", "float_literal", "imaginary_literal", "rune_literal", "true", "false", "nil":
-		return true
-	case "interpreted_string_literal", "raw_string_literal":
-		return n.StartPosition().Row == n.EndPosition().Row
-	case "unary_expression":
-		op, operand := n.ChildByFieldName("operator"), n.ChildByFieldName("operand")
-		if op == nil || operand == nil {
-			return false
-		}
-		if t := f.Text(op); t != "-" && t != "+" {
-			return false
-		}
-		switch operand.Kind() {
-		case "int_literal", "float_literal", "imaginary_literal":
+func declarationSignature(keyword, name, typ string) string {
+	sig := keyword + " " + name
+	if typ != "" {
+		sig += " " + typ
+	}
+	return sig
+}
+
+func (s *source) isLiteral(expr ast.Expr) bool {
+	switch expr := expr.(type) {
+	case *ast.BasicLit:
+		switch expr.Kind {
+		case token.INT, token.FLOAT, token.IMAG, token.CHAR:
 			return true
+		case token.STRING:
+			r := sourceRange{expr.Pos(), expr.End()}
+			return s.validRange(r) && !bytes.ContainsRune(s.src[s.file.Offset(r.start):s.file.Offset(r.end)], '\n')
 		}
+	case *ast.Ident:
+		return expr.Name == "true" || expr.Name == "false" || expr.Name == "nil"
+	case *ast.UnaryExpr:
+		lit, ok := expr.X.(*ast.BasicLit)
+		return ok && (expr.Op == token.ADD || expr.Op == token.SUB) &&
+			(lit.Kind == token.INT || lit.Kind == token.FLOAT || lit.Kind == token.IMAG)
 	}
 	return false
 }

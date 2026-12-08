@@ -1,5 +1,6 @@
-// Package extract is the query-driven extractor shared by every language: a
-// language supplies a tree-sitter query and small hooks for its procedural rules.
+// Package extract provides the shared tree-sitter extractor. Each language
+// supplies a query and hooks for its procedural
+// rules.
 package extract
 
 import (
@@ -13,6 +14,7 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 
 	"github.com/cedar10bits/zazat/internal/definition"
+	"github.com/cedar10bits/zazat/internal/srctext"
 )
 
 // Spec describes one grammar. Atoms are node kinds rendered as one token,
@@ -39,29 +41,27 @@ type Hooks interface {
 }
 
 // Match is one @definition.<kind> capture. Wrappers are the @outer nodes
-// that enclose it, innermost first; Captures holds the other named captures
-// of its pattern; Container is the qualified name of the enclosing type.
+// that enclose it, innermost first. Container is the qualified name of the
+// enclosing type.
 type Match struct {
 	Kind      definition.Kind
 	Node      *sitter.Node
 	Name      *sitter.Node
 	Wrappers  []sitter.Node
-	Captures  map[string]sitter.Node
 	Container string
 }
 
 // Def is a definition produced by a hook. A nil Range means the outermost
 // wrapper (or the match node); an empty Container means Match.Container.
 type Def struct {
-	Name                 *sitter.Node
-	Kind                 definition.Kind
-	Subkind              string
-	Signature            string
-	DeclaredType         string
-	Container            string
-	ContainerInSignature bool
-	Exported             bool
-	Range                *sitter.Node
+	Name         *sitter.Node
+	Kind         definition.Kind
+	Subkind      string
+	Signature    string
+	DeclaredType string
+	Container    string
+	Exported     bool
+	Range        *sitter.Node
 }
 
 type role int
@@ -90,8 +90,6 @@ type Extractor struct {
 	kinds    []definition.Kind
 	atoms    map[string]bool
 	skip     map[string]bool
-	opens    string
-	closes   string
 	language string
 }
 
@@ -102,10 +100,6 @@ func New(spec *Spec) (*Extractor, error) {
 		return nil, fmt.Errorf("%s query: %s", spec.Language, qerr.Message)
 	}
 	e := &Extractor{spec: spec, query: query, names: query.CaptureNames(), atoms: set(spec.Atoms), skip: set(spec.Skip), language: spec.Language}
-	for i := 0; i+1 < len(spec.Brackets); i += 2 {
-		e.opens += spec.Brackets[i : i+1]
-		e.closes += spec.Brackets[i+1 : i+2]
-	}
 	e.roles = make([]role, len(e.names))
 	e.kinds = make([]definition.Kind, len(e.names))
 	for i, n := range e.names {
@@ -162,11 +156,10 @@ func (e *Extractor) Close() {
 }
 
 type candidate struct {
-	kind     definition.Kind
-	node     sitter.Node
-	name     *sitter.Node
-	captures map[string]sitter.Node
-	pattern  uint
+	kind    definition.Kind
+	node    sitter.Node
+	name    *sitter.Node
+	pattern uint
 }
 
 type span struct {
@@ -245,12 +238,6 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 			continue
 		}
 		c := &candidate{kind: kind, node: *def, name: name, pattern: m.PatternIndex}
-		if len(others) > 0 {
-			c.captures = make(map[string]sitter.Node, len(others))
-			for _, o := range others {
-				c.captures[e.names[o.Index]] = o.Node
-			}
-		}
 		if _, ok := cands[def.Id()]; !ok {
 			order = append(order, def.Id())
 		}
@@ -317,7 +304,7 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 		}
 		typeName := ""
 		if !dead {
-			m := &Match{Kind: c.kind, Node: &c.node, Name: c.name, Captures: c.captures, Container: container}
+			m := &Match{Kind: c.kind, Node: &c.node, Name: c.name, Container: container}
 			for cur := c.node; ; {
 				o, ok := outer[cur.Id()]
 				if !ok {
@@ -395,19 +382,18 @@ func (f *File) entry(m *Match, d Def, path string) (entry, bool) {
 	}
 	return entry{
 		def: definition.Definition{
-			Kind:                 d.Kind,
-			Subkind:              d.Subkind,
-			Name:                 name,
-			Container:            container,
-			ContainerInSignature: d.ContainerInSignature,
-			Signature:            d.Signature,
-			DeclaredType:         d.DeclaredType,
-			Exported:             d.Exported,
-			Language:             f.x.language,
-			Path:                 path,
-			StartLine:            int(startRow) + 1,
-			EndLine:              int(endRow) + 1,
-			DocStartLine:         int(docRow) + 1,
+			Kind:         d.Kind,
+			Subkind:      d.Subkind,
+			Name:         name,
+			Container:    container,
+			Signature:    d.Signature,
+			DeclaredType: d.DeclaredType,
+			Exported:     d.Exported,
+			Language:     f.x.language,
+			Path:         path,
+			StartLine:    int(startRow) + 1,
+			EndLine:      int(endRow) + 1,
+			DocStartLine: int(docRow) + 1,
 		},
 		nameByte: d.Name.StartByte(),
 	}, true
@@ -422,13 +408,13 @@ func (f *File) headRow(rng *sitter.Node) (declRow, docRow uint) {
 		l := preceding(f.leading, start)
 		switch {
 		case l != nil && (c == nil || l.EndByte() > c.EndByte()):
-			if !blank(f.Src[l.EndByte():start], -1) {
+			if !srctext.Blank(f.Src[l.EndByte():start], -1) {
 				return declRow, pos.Row
 			}
 			start, pos = l.StartByte(), l.StartPosition()
 			declRow = pos.Row
 		case c != nil:
-			if !blank(f.Src[c.EndByte():start], 1) || !startsOwnLine(f.Src, c.StartByte()) || c.StartPosition().Column != pos.Column {
+			if !srctext.Blank(f.Src[c.EndByte():start], 1) || !srctext.StartsOwnLine(f.Src, int(c.StartByte())) || c.StartPosition().Column != pos.Column {
 				return declRow, pos.Row
 			}
 			start, pos = c.StartByte(), c.StartPosition()
@@ -444,33 +430,4 @@ func preceding(ns []sitter.Node, at uint) *sitter.Node {
 		return nil
 	}
 	return &ns[i-1]
-}
-
-// blank reports whether gap holds only whitespace with at most maxBreaks
-// line breaks (no limit when negative).
-func blank(gap []byte, maxBreaks int) bool {
-	breaks := 0
-	for _, b := range gap {
-		switch b {
-		case '\n':
-			breaks++
-		case ' ', '\t', '\r', '\f':
-		default:
-			return false
-		}
-	}
-	return maxBreaks < 0 || breaks <= maxBreaks
-}
-
-func startsOwnLine(src []byte, at uint) bool {
-	for i := int(at) - 1; i >= 0; i-- {
-		switch src[i] {
-		case '\n':
-			return true
-		case ' ', '\t':
-		default:
-			return false
-		}
-	}
-	return true
 }

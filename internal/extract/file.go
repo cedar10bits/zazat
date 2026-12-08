@@ -1,10 +1,9 @@
 package extract
 
 import (
-	"bytes"
-	"strings"
-
 	sitter "github.com/tree-sitter/go-tree-sitter"
+
+	"github.com/cedar10bits/zazat/internal/srctext"
 )
 
 // File is the per-file state handed to hooks.
@@ -74,20 +73,15 @@ func (f *File) StartAfter(n *sitter.Node, kinds ...string) uint {
 
 // Render normalizes the tokens of n inside [from, to) to one line.
 func (f *File) Render(n *sitter.Node, from, to uint) string {
-	var toks []token
+	var toks []srctext.Token
 	f.collect(n, from, to, &toks)
-	return f.render(toks)
+	return srctext.Join(f.Src, toks, f.x.spec.Brackets)
 }
 
 // RenderNode is Render over the whole node.
 func (f *File) RenderNode(n *sitter.Node) string { return f.Render(n, n.StartByte(), n.EndByte()) }
 
-type token struct {
-	text       string
-	start, end uint
-}
-
-func (f *File) collect(n *sitter.Node, from, to uint, out *[]token) {
+func (f *File) collect(n *sitter.Node, from, to uint, out *[]srctext.Token) {
 	s, e := n.StartByte(), n.EndByte()
 	if s == e || e <= from || s >= to {
 		return
@@ -98,11 +92,11 @@ func (f *File) collect(n *sitter.Node, from, to uint, out *[]token) {
 	}
 	inside := s >= from && e <= to
 	if text, ok := f.x.spec.Collapse[kind]; ok && inside && n.StartPosition().Row != n.EndPosition().Row {
-		*out = append(*out, token{text, s, e})
+		*out = append(*out, srctext.Token{Text: text, Start: int(s), End: int(e)})
 		return
 	}
 	if f.x.atoms[kind] && inside && n.StartPosition().Row != n.EndPosition().Row {
-		*out = append(*out, token{"…", s, e})
+		*out = append(*out, srctext.Token{Text: "…", Start: int(s), End: int(e)})
 		return
 	}
 	if !f.x.atoms[kind] && n.ChildCount() > 0 {
@@ -114,35 +108,6 @@ func (f *File) collect(n *sitter.Node, from, to uint, out *[]token) {
 		return
 	}
 	if inside {
-		*out = append(*out, token{f.Text(n), s, e})
+		*out = append(*out, srctext.Token{Text: f.Text(n), Start: int(s), End: int(e)})
 	}
-}
-
-// render implements the line-break rules of J23.
-func (f *File) render(toks []token) string {
-	isOpen := func(t string) bool { return len(t) == 1 && strings.Contains(f.x.opens, t) }
-	isClose := func(t string) bool { return len(t) == 1 && strings.Contains(f.x.closes, t) }
-	kept := make([]token, 0, len(toks))
-	for _, t := range toks {
-		if isClose(t.text) && len(kept) > 0 {
-			if last := kept[len(kept)-1]; last.text == "," && bytes.IndexByte(f.Src[last.end:t.start], '\n') >= 0 {
-				kept = kept[:len(kept)-1]
-			}
-		}
-		kept = append(kept, t)
-	}
-	var b strings.Builder
-	for i, t := range kept {
-		if i > 0 {
-			prev := kept[i-1]
-			if gap := f.Src[prev.end:t.start]; len(gap) > 0 {
-				newline := bytes.IndexByte(gap, '\n') >= 0
-				if !newline || !(isOpen(prev.text) || isClose(t.text)) {
-					b.WriteByte(' ')
-				}
-			}
-		}
-		b.WriteString(t.text)
-	}
-	return b.String()
 }

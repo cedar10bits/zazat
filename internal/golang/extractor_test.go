@@ -2,30 +2,20 @@ package golang
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/cedar10bits/zazat/internal/definition"
-	"github.com/cedar10bits/zazat/internal/extract"
 	"github.com/cedar10bits/zazat/internal/extract/extracttest"
 )
 
-func newExtractor(t *testing.T) *extract.Extractor {
-	t.Helper()
-	e, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(e.Close)
-	return e
-}
-
 func TestGolden(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	extracttest.Run(t, "testdata/*.go", func(string) definition.Extractor { return e })
 }
 
 func TestExtractorReuse(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	a, _ := e.Extract("a.go", []byte("package a\nfunc A() {}\n"))
 	b, _ := e.Extract("b.go", []byte("package b\nfunc B() {}\nfunc C() {}\n"))
 	if len(a) != 1 || a[0].Name != "A" || a[0].Path != "a.go" {
@@ -37,7 +27,7 @@ func TestExtractorReuse(t *testing.T) {
 }
 
 func TestEndLineExcludesTrailingNewlineColumn(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	defs, err := e.Extract("a.go", []byte("package a\n\nfunc A() {\n}\n"))
 	if err != nil || len(defs) != 1 {
 		t.Fatalf("defs=%v err=%v", defs, err)
@@ -48,7 +38,7 @@ func TestEndLineExcludesTrailingNewlineColumn(t *testing.T) {
 }
 
 func TestDeclarationAndDocStarts(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	src := "package p\n// Config doc.\n//go:generate echo\ntype Config struct {\n\t// Name doc.\n\tName string\n}\n// Group doc.\nconst (\n\tA = 1\n)\n"
 	defs, err := e.Extract("a.go", []byte(src))
 	if err != nil || len(defs) != 3 {
@@ -66,7 +56,7 @@ func TestDeclarationAndDocStarts(t *testing.T) {
 }
 
 func TestSyntaxError(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	src := "package a\n\nfunc Before() {}\n\nfunc Broken( {\n\nfunc After() {}\n"
 	defs, err := e.Extract("a.go", []byte(src))
 	if !errors.Is(err, definition.ErrSyntax) {
@@ -89,7 +79,7 @@ func TestSyntaxError(t *testing.T) {
 }
 
 func TestEmptyFile(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	defs, err := e.Extract("a.go", nil)
 	if err != nil || len(defs) != 0 {
 		t.Errorf("defs=%v err=%v", defs, err)
@@ -97,7 +87,7 @@ func TestEmptyFile(t *testing.T) {
 }
 
 func TestContainerInSignature(t *testing.T) {
-	e := newExtractor(t)
+	e := New()
 	defs, err := e.Extract("a.go", []byte("package a\ntype S struct { Field int }\ntype I interface { Read() }\ntype T[K any] struct{}\nfunc (s *S) Run() {}\nfunc (s (S)) Paren() {}\nfunc (t T[K]) Generic() {}\nfunc Free() {}\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -113,5 +103,89 @@ func TestContainerInSignature(t *testing.T) {
 		if !found[name] {
 			t.Errorf("missing %s", name)
 		}
+	}
+}
+
+func TestMissingPackage(t *testing.T) {
+	e := New()
+	for _, tc := range []struct {
+		src string
+		err error
+	}{
+		{" \t\r\n", nil},
+		{"\ufeff// comment\r\n/* more\r\n comments */\r\n", nil},
+		{"//line other.go:100\n", nil},
+		{"// comment\nfunc Before() {}", definition.ErrSyntax},
+		{"/* unterminated", definition.ErrSyntax},
+	} {
+		defs, err := e.Extract("a.go", []byte(tc.src))
+		if defs != nil || !errors.Is(err, tc.err) {
+			t.Errorf("Extract(%q) = %v, %v, want nil, %v", tc.src, defs, err, tc.err)
+		}
+	}
+}
+
+func TestManySyntaxErrorsKeepEarlierDeclarations(t *testing.T) {
+	src := "package a\nfunc Keep() {}\n" + strings.Repeat("func Broken() { var x = ; }\n", 15)
+	defs, err := New().Extract("a.go", []byte(src))
+	if !errors.Is(err, definition.ErrSyntax) || len(defs) == 0 || defs[0].Name != "Keep" {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
+func TestPhysicalLinesAndCRLF(t *testing.T) {
+	src := "\ufeffpackage a\r\n//line other.go:200\r\n\r\n/* Documentation\r\ncontinues here.\r\n*/\r\nfunc Keep() {\r\n}\r\n"
+	defs, err := New().Extract("a.go", []byte(src))
+	if err != nil || len(defs) != 1 {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+	d := defs[0]
+	if d.Path != "a.go" || d.StartLine != 7 || d.EndLine != 8 || d.DocStartLine != 4 {
+		t.Errorf("definition = %+v", d)
+	}
+}
+
+func TestAdjacentAnonymousTypesAndTrailingComment(t *testing.T) {
+	src := "package a\ntype T interface{ M() }; type S struct{} // trailing\ntype U struct{}\nfunc F[T interface{\n ~int\n}](x struct{\n V int\n}, y interface{\n M()\n}) {}\n"
+	defs, err := New().Extract("a.go", []byte(src))
+	if err != nil || len(defs) != 5 {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+	if defs[3].Name != "U" || defs[3].DocStartLine != 3 {
+		t.Errorf("U = %+v", defs[3])
+	}
+	if want := "func F[T interface{…}](x struct{…}, y interface{…})"; defs[4].Signature != want {
+		t.Errorf("signature = %q, want %q", defs[4].Signature, want)
+	}
+}
+
+func TestInvalidUTF8InSignature(t *testing.T) {
+	src := "package a\nfunc Before() {}\nfunc Broken(x [\xff]int) {}\n"
+	defs, err := New().Extract("a.go", []byte(src))
+	if !errors.Is(err, definition.ErrSyntax) || len(defs) == 0 || defs[0].Name != "Before" {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
+func TestUnclosedFunctionBody(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		end  int
+	}{
+		{"later declarations", " x := 1\n\nfunc B() {}\n\nfunc C() {}\n", 8},
+		{"truncated body", " x := 1", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package a\n\nfunc A() {\n" + tc.body
+			defs, err := New().Extract("a.go", []byte(src))
+			if !errors.Is(err, definition.ErrSyntax) || len(defs) != 1 {
+				t.Fatalf("defs=%+v err=%v, want one recovered definition and ErrSyntax", defs, err)
+			}
+			d := defs[0]
+			if d.Name != "A" || d.Signature != "func A()" || d.StartLine != 3 || d.EndLine != tc.end {
+				t.Errorf("definition = %+v, want func A() on lines 3-%d", d, tc.end)
+			}
+		})
 	}
 }

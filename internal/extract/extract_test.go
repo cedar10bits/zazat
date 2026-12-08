@@ -27,9 +27,6 @@ func (h *testHooks) Define(m *Match) []Def {
 	for _, w := range m.Wrappers {
 		sub += w.Kind() + ">"
 	}
-	if c, ok := m.Captures["extra"]; ok {
-		sub += "extra=" + h.f.Text(&c)
-	}
 	return []Def{{Name: m.Name, Kind: m.Kind, Subkind: sub, Signature: h.f.RenderNode(m.Node)}}
 }
 
@@ -283,7 +280,7 @@ func TestReuseAndManyMatches(t *testing.T) {
 	}
 }
 
-func TestCapturesAndAux(t *testing.T) {
+func TestAux(t *testing.T) {
 	q := `
 (expression_statement (assignment left: (identifier) @name right: (_) @extra) @definition.variable)
 (module (expression_statement (call function: (identifier) @called)))
@@ -293,7 +290,7 @@ func TestCapturesAndAux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(t, defs, "1/1-1 variable a extra=1")
+	expect(t, defs, "1/1-1 variable a ")
 	if got := strings.Join((*all)[0].aux, ","); got != "print,len" {
 		t.Errorf("aux = %v", got)
 	}

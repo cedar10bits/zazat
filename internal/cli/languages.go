@@ -29,7 +29,7 @@ type language struct {
 // languages is the single extension table; it also decides which explicitly
 // named files are supported.
 var languages = []*language{
-	{name: "go", exts: []string{".go"}, new: func() (extractor, error) { return golang.New() }},
+	{name: "go", exts: []string{".go"}, new: func() (extractor, error) { return golang.New(), nil }},
 	{name: "python", exts: []string{".py", ".pyi"}, new: func() (extractor, error) { return python.New() }},
 	{name: "typescript", exts: []string{".ts", ".mts", ".cts"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTypeScript() }},
 	{name: "typescript", exts: []string{".tsx"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTSX() }},

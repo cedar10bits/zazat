@@ -71,8 +71,7 @@ func (d Definition) QualifiedName() string {
 	return d.Container + "." + d.Name
 }
 
-// ErrSyntax accompanies a non-empty result when the parser had to recover
-// from syntax errors; the returned definitions may be incomplete.
+// ErrSyntax reports syntax errors. The returned definitions may be incomplete.
 var ErrSyntax = errors.New("syntax errors")
 
 // Extractor returns the definitions of one file, ordered by StartLine and then
