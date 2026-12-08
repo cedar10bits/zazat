@@ -35,7 +35,7 @@ Matching lines are printed with line numbers under the innermost definition that
 - Read a definition's body with `PATH:LINE[-END]`. The line numbers in `--grep` output can be used.
 
 ```sh
-zazat internal/extract/file.go --name '^Kids$' --body
+zazat internal/python/pyparse/parse.go --name '^Parse$' --body
 ```
 
 - `--body` prints at most 1000 lines; lift the limit with `--no-limit`.
@@ -44,7 +44,7 @@ zazat internal/extract/file.go --name '^Kids$' --body
 ## List all members of a type
 
 ```sh
-zazat internal/extract --in File
+zazat internal/python/pyparse --in File
 ```
 
 - `--in` matches the container exactly. Nested types are `Outer.Inner`.

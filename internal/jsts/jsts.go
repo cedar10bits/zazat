@@ -25,7 +25,6 @@ type Extractor struct {
 func NewTypeScript() *Extractor { return &Extractor{parser.TS, "typescript", scanner.New()} }
 func NewTSX() *Extractor        { return &Extractor{parser.TSX, "typescript", scanner.New()} }
 func NewJavaScript() *Extractor { return &Extractor{parser.JS, "javascript", scanner.New()} }
-func (*Extractor) Close()       {}
 
 type entry struct {
 	def      definition.Definition

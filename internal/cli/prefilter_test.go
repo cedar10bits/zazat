@@ -171,7 +171,7 @@ func TestPrefilterNamesInCorpora(t *testing.T) {
 
 func checkNamesInSource(t *testing.T, roots ...string) {
 	t.Helper()
-	extractors := map[*language]extractor{}
+	extractors := map[*language]definition.Extractor{}
 	definitions := 0
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -184,12 +184,8 @@ func checkNamesInSource(t *testing.T, roots ...string) {
 			}
 			ex := extractors[lang]
 			if ex == nil {
-				ex, err = lang.new()
-				if err != nil {
-					return err
-				}
+				ex = lang.new()
 				extractors[lang] = ex
-				t.Cleanup(ex.Close)
 			}
 			src, err := os.ReadFile(path)
 			if err != nil {

@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	"github.com/cedar10bits/zazat/internal/definition"
-	"github.com/cedar10bits/zazat/internal/extract/extracttest"
+	"github.com/cedar10bits/zazat/internal/definition/definitiontest"
 )
 
 func TestGolden(t *testing.T) {
 	e := New()
-	extracttest.Run(t, "testdata/*.go", func(string) definition.Extractor { return e })
+	definitiontest.Run(t, "testdata/*.go", func(string) definition.Extractor { return e })
 }
 
 func TestExtractorReuse(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/cedar10bits/zazat/internal/definition"
-	"github.com/cedar10bits/zazat/internal/extract/extracttest"
+	"github.com/cedar10bits/zazat/internal/definition/definitiontest"
 )
 
 func extractorFor(t *testing.T, path string) *Extractor {
@@ -20,14 +20,12 @@ func extractorFor(t *testing.T, path string) *Extractor {
 	case ".tsx":
 		newFn = NewTSX
 	}
-	e := newFn()
-	t.Cleanup(e.Close)
-	return e
+	return newFn()
 }
 
 func TestGolden(t *testing.T) {
 	for _, pattern := range []string{"testdata/*.js", "testdata/*.jsx", "testdata/*.ts", "testdata/*.tsx", "testdata/modern/js/*.mjs", "testdata/modern/js/*.js", "testdata/modern/ts/*.ts"} {
-		extracttest.Run(t, pattern, func(path string) definition.Extractor { return extractorFor(t, path) })
+		definitiontest.Run(t, pattern, func(path string) definition.Extractor { return extractorFor(t, path) })
 	}
 }
 

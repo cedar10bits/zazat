@@ -18,8 +18,6 @@ type Extractor struct{}
 
 func New() *Extractor { return &Extractor{} }
 
-func (*Extractor) Close() {}
-
 type sourceRange struct{ start, end token.Pos }
 
 type entry struct {

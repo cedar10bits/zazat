@@ -60,11 +60,7 @@ func TestBenchmarkFixtures(t *testing.T) {
 			if lang == nil {
 				t.Fatalf("no language for %s", files[0].path)
 			}
-			ex, err := lang.new()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ex.Close()
+			ex := lang.new()
 			for _, file := range files {
 				if languageFor(file.path) != lang {
 					t.Errorf("%s uses a different extractor", file.path)
@@ -87,11 +83,7 @@ func BenchmarkExtract(b *testing.B) {
 			if lang == nil {
 				b.Fatalf("no language for %s", files[0].path)
 			}
-			ex, err := lang.new()
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer ex.Close()
+			ex := lang.new()
 			var size int64
 			for _, file := range files {
 				if languageFor(file.path) != lang {
@@ -145,11 +137,7 @@ func BenchmarkExtractWide(b *testing.B) {
 			b.Run(fmt.Sprintf("%s/%d", ext[1:], n), func(b *testing.B) {
 				path := "wide" + ext
 				src := wideSource(ext, n)
-				ex, err := languageFor(path).new()
-				if err != nil {
-					b.Fatal(err)
-				}
-				defer ex.Close()
+				ex := languageFor(path).new()
 				defs, err := ex.Extract(path, src)
 				if err != nil || len(defs) == 0 {
 					b.Fatalf("defs=%d err=%v", len(defs), err)

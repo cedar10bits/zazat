@@ -12,28 +12,23 @@ import (
 	"strings"
 )
 
-type extractor interface {
-	definition.Extractor
-	Close()
-}
-
 // language is one grammar; name is the `language` output value. A language
 // may span several rows when its extensions need different grammars.
 type language struct {
 	name         string
 	exts         []string
 	skipMinified bool
-	new          func() (extractor, error)
+	new          func() definition.Extractor
 }
 
 // languages is the single extension table; it also decides which explicitly
 // named files are supported.
 var languages = []*language{
-	{name: "go", exts: []string{".go"}, new: func() (extractor, error) { return golang.New(), nil }},
-	{name: "python", exts: []string{".py", ".pyi"}, new: func() (extractor, error) { return python.New() }},
-	{name: "typescript", exts: []string{".ts", ".mts", ".cts"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTypeScript(), nil }},
-	{name: "typescript", exts: []string{".tsx"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTSX(), nil }},
-	{name: "javascript", exts: []string{".js", ".jsx", ".mjs", ".cjs"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewJavaScript(), nil }},
+	{name: "go", exts: []string{".go"}, new: func() definition.Extractor { return golang.New() }},
+	{name: "python", exts: []string{".py", ".pyi"}, new: func() definition.Extractor { return python.New() }},
+	{name: "typescript", exts: []string{".ts", ".mts", ".cts"}, skipMinified: true, new: func() definition.Extractor { return jsts.NewTypeScript() }},
+	{name: "typescript", exts: []string{".tsx"}, skipMinified: true, new: func() definition.Extractor { return jsts.NewTSX() }},
+	{name: "javascript", exts: []string{".js", ".jsx", ".mjs", ".cjs"}, skipMinified: true, new: func() definition.Extractor { return jsts.NewJavaScript() }},
 }
 
 var languageAliases = map[string]string{"py": "python", "ts": "typescript", "js": "javascript"}

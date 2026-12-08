@@ -147,11 +147,6 @@ func attribute(defs []definition.Definition, matches []match) []result {
 	return out
 }
 
-type languageInit struct {
-	once sync.Once
-	err  error
-}
-
 // scan parses the plan's files on parallel workers and returns the matching
 // definitions in no particular order.
 func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanResult {
@@ -162,10 +157,6 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 		close(paths)
 	}()
 
-	inits := make(map[*language]*languageInit, len(languages))
-	for _, lang := range languages {
-		inits[lang] = &languageInit{}
-	}
 	workers := runtime.GOMAXPROCS(0)
 	results := make([]scanResult, workers)
 	var wg sync.WaitGroup
@@ -173,43 +164,15 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 		wg.Add(1)
 		go func(res *scanResult) {
 			defer wg.Done()
-			extractors := map[*language]extractor{}
+			extractors := map[*language]definition.Extractor{}
 			var lower []byte
-			defer func() {
-				for _, e := range extractors {
-					if e != nil {
-						e.Close()
-					}
-				}
-			}()
 			for file := range paths {
 				abs := file.path
 				lang := languageFor(abs)
 				ex, ok := extractors[lang]
 				if !ok {
-					init := inits[lang]
-					first := false
-					init.once.Do(func() { first = true; ex, init.err = lang.new() })
-					if init.err != nil {
-						if first {
-							res.errs = append(res.errs, fmt.Errorf("init %s extractor: %w", lang.exts[0], init.err))
-						}
-						extractors[lang] = nil
-						continue
-					}
-					if !first {
-						var err error
-						ex, err = lang.new()
-						if err != nil {
-							res.errs = append(res.errs, fmt.Errorf("init %s extractor: %w", lang.exts[0], err))
-							extractors[lang] = nil
-							continue
-						}
-					}
+					ex = lang.new()
 					extractors[lang] = ex
-				}
-				if ex == nil {
-					continue
 				}
 				path := displayPath(cwd, abs)
 				src, err := os.ReadFile(abs)

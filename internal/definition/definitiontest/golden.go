@@ -1,6 +1,6 @@
-// Package extracttest runs golden tests: each fixture is compared with the
+// Package definitiontest runs golden tests: each fixture is compared with the
 // JSON Lines file of the same base name next to it.
-package extracttest
+package definitiontest
 
 import (
 	"bytes"

@@ -716,17 +716,6 @@ func TestUnreadableFile(t *testing.T) {
 	}
 }
 
-func TestExtractorInitFailure(t *testing.T) {
-	orig := languages[0].new
-	languages[0].new = func() (extractor, error) { return nil, fmt.Errorf("boom") }
-	t.Cleanup(func() { languages[0].new = orig })
-	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
-	stdout, stderr, code := run(t, root)
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "init .go extractor: boom") {
-		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-}
-
 func TestHelp(t *testing.T) {
 	for _, flag := range []string{"--help", "-h"} {
 		stdout, stderr, code := run(t, t.TempDir(), flag)
@@ -919,12 +908,8 @@ func TestLanguageTableMatchesExtractors(t *testing.T) {
 		if _, err := parseLanguage(l.name); err != nil {
 			t.Errorf("%s: %v", l.name, err)
 		}
-		ex, err := l.new()
-		if err != nil {
-			t.Fatalf("%s: %v", l.name, err)
-		}
+		ex := l.new()
 		defs, err := ex.Extract("x"+l.exts[0], []byte(snippets[l.name]))
-		ex.Close()
 		if err != nil || len(defs) != 1 || defs[0].Language != l.name {
 			t.Errorf("%v: defs=%+v err=%v", l.exts, defs, err)
 		}

@@ -1,0 +1,2 @@
+﻿# doc
+def sample(): pass
