@@ -1,0 +1,2 @@
+{"kind":"function","subkind":"arrow_function","name":"Panel","container":null,"qualified_name":"Panel","signature":"const Panel = ({ title }) =>","exported":true,"language":"javascript","path":"jsx.js","start_line":1,"end_line":1,"doc_start_line":1}
+{"kind":"function","subkind":"function","name":"Button","container":null,"qualified_name":"Button","signature":"function Button({ label = <b>hello</b> })","exported":true,"language":"javascript","path":"jsx.js","start_line":2,"end_line":4,"doc_start_line":2}

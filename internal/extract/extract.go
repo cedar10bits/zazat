@@ -18,8 +18,7 @@ import (
 )
 
 // Spec describes one grammar. Atoms are node kinds rendered as one token,
-// Skip are node kinds dropped from signatures, Collapse replaces a node kind
-// spanning several lines with fixed text, and Brackets lists open/close
+// Skip lists node kinds dropped from signatures, and Brackets lists open/close
 // pairs ("()[]") for the line-break rules of signature rendering.
 // Docstrings optionally returns 1-based inclusive, non-overlapping ranges;
 // Extract calls it after the match loop, with Aux populated, and sorts its results.
@@ -29,7 +28,6 @@ type Spec struct {
 	Query      string
 	Atoms      []string
 	Skip       []string
-	Collapse   map[string]string
 	Brackets   string
 	Docstrings func(f *File) []definition.LineRange
 	NewHooks   func(f *File) Hooks
@@ -74,7 +72,6 @@ const (
 	roleOuter
 	roleLocal
 	roleComment
-	roleLeading
 	roleIgnored
 )
 
@@ -121,8 +118,6 @@ func New(spec *Spec) (*Extractor, error) {
 			e.roles[i] = roleLocal
 		case n == "comment":
 			e.roles[i] = roleComment
-		case n == "leading":
-			e.roles[i] = roleLeading
 		case strings.HasPrefix(n, "_"):
 			e.roles[i] = roleIgnored
 		case n == "definition":
@@ -187,7 +182,7 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 	var order []uintptr
 	outer := map[uintptr]sitter.Node{}
 	var locals []span
-	var comments, leading []sitter.Node
+	var comments []sitter.Node
 	seen := map[uintptr]bool{}
 
 	matches := e.cursor.Matches(e.query, root, src)
@@ -212,11 +207,6 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 				if !seen[n.Id()] {
 					seen[n.Id()] = true
 					comments = append(comments, n)
-				}
-			case roleLeading:
-				if !seen[n.Id()] {
-					seen[n.Id()] = true
-					leading = append(leading, n)
 				}
 			case roleOther:
 				others = append(others, sitter.QueryCapture{Node: n, Index: c.Index})
@@ -260,8 +250,7 @@ func (e *Extractor) Extract(path string, src []byte) ([]definition.Definition, e
 		return a.cand == nil && b.cand != nil
 	})
 	sortByStart(comments)
-	sortByStart(leading)
-	f.comments, f.leading = comments, leading
+	f.comments = comments
 
 	var docstrings []definition.LineRange
 	if e.spec.Docstrings != nil {
@@ -403,25 +392,13 @@ func (f *File) entry(m *Match, d Def, path string) (entry, bool) {
 func (f *File) headRow(rng *sitter.Node) (declRow, docRow uint) {
 	start, pos := rng.StartByte(), rng.StartPosition()
 	declRow = pos.Row
-	for {
-		c := preceding(f.comments, start)
-		l := preceding(f.leading, start)
-		switch {
-		case l != nil && (c == nil || l.EndByte() > c.EndByte()):
-			if !srctext.Blank(f.Src[l.EndByte():start], -1) {
-				return declRow, pos.Row
-			}
-			start, pos = l.StartByte(), l.StartPosition()
-			declRow = pos.Row
-		case c != nil:
-			if !srctext.Blank(f.Src[c.EndByte():start], 1) || !srctext.StartsOwnLine(f.Src, int(c.StartByte())) || c.StartPosition().Column != pos.Column {
-				return declRow, pos.Row
-			}
-			start, pos = c.StartByte(), c.StartPosition()
-		default:
-			return declRow, pos.Row
+	for c := preceding(f.comments, start); c != nil; c = preceding(f.comments, start) {
+		if !srctext.Blank(f.Src[c.EndByte():start], 1) || !srctext.StartsOwnLine(f.Src, int(c.StartByte())) || c.StartPosition().Column != pos.Column {
+			break
 		}
+		start, pos = c.StartByte(), c.StartPosition()
 	}
+	return declRow, pos.Row
 }
 
 func preceding(ns []sitter.Node, at uint) *sitter.Node {

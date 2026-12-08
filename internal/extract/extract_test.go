@@ -46,7 +46,6 @@ func newTest(t *testing.T, query string) (*Extractor, *[]*testHooks) {
 		Query:    query,
 		Atoms:    []string{"string"},
 		Skip:     []string{"comment"},
-		Collapse: map[string]string{"dictionary": "{…}"},
 		Brackets: "()[]",
 		NewHooks: func(f *File) Hooks {
 			h := &testHooks{f: f}
@@ -180,18 +179,6 @@ class K:
 	)
 }
 
-func TestLeadingSpansBlankLines(t *testing.T) {
-	q := "(comment) @comment\n(decorator) @leading\n(function_definition name: (identifier) @name) @definition.function\n"
-	expect(t, extract(t, q, "# doc\n@dec\n\ndef f(): pass\n"), "1/2-4 function f ")
-	expect(t, extract(t, q, "# doc\n\n@dec\ndef f(): pass\n"), "3/3-4 function f ")
-}
-
-func TestCommentBetweenLeadingDecorators(t *testing.T) {
-	q := baseQuery + "(decorator) @leading\n"
-	src := "# doc\n@first\n# between\n@second\ndef f(): pass\ndef g(): pass\n"
-	expect(t, extract(t, q, src), "1/2-5 function f ", "6/6-6 function g ")
-}
-
 func TestEndAtColumnZeroIsPreviousLine(t *testing.T) {
 	defs := extract(t, "(module) @definition.variable @name\n", "x = 1\n")
 	if len(defs) != 1 || defs[0].StartLine != 1 || defs[0].EndLine != 1 {
@@ -298,9 +285,9 @@ func TestAux(t *testing.T) {
 
 func TestRender(t *testing.T) {
 	q := "(function_definition name: (identifier) @name) @definition.function\n"
-	src := "def f(\n    a,  # c\n    b: dict = {\n        1: 2,\n    },\n    s: str = \"x  y\",\n): pass\n"
+	src := "def f(\n    a,  # c\n    b: int = 2,\n    s: str = \"x  y\",\n): pass\n"
 	defs := extract(t, q, src)
-	want := `def f(a, b: dict = {…}, s: str = "x  y"): pass`
+	want := `def f(a, b: int = 2, s: str = "x  y"): pass`
 	if len(defs) != 1 || defs[0].Signature != want {
 		t.Errorf("signature = %q, want %q", defs[0].Signature, want)
 	}

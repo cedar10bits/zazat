@@ -31,9 +31,9 @@ type language struct {
 var languages = []*language{
 	{name: "go", exts: []string{".go"}, new: func() (extractor, error) { return golang.New(), nil }},
 	{name: "python", exts: []string{".py", ".pyi"}, new: func() (extractor, error) { return python.New() }},
-	{name: "typescript", exts: []string{".ts", ".mts", ".cts"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTypeScript() }},
-	{name: "typescript", exts: []string{".tsx"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTSX() }},
-	{name: "javascript", exts: []string{".js", ".jsx", ".mjs", ".cjs"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewJavaScript() }},
+	{name: "typescript", exts: []string{".ts", ".mts", ".cts"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTypeScript(), nil }},
+	{name: "typescript", exts: []string{".tsx"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewTSX(), nil }},
+	{name: "javascript", exts: []string{".js", ".jsx", ".mjs", ".cjs"}, skipMinified: true, new: func() (extractor, error) { return jsts.NewJavaScript(), nil }},
 }
 
 var languageAliases = map[string]string{"py": "python", "ts": "typescript", "js": "javascript"}
