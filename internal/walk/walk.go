@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,22 @@ type root struct {
 	abs   string
 	isDir bool
 	lines []definition.LineRange
+}
+
+func rootKey(r root) string {
+	key := filepath.ToSlash(r.abs)
+	suffix := ""
+	if r.isDir && !strings.HasSuffix(key, "/") {
+		suffix = "/"
+	}
+	if len(key) >= 2 && key[1] == ':' && key[0] >= 'a' && key[0] <= 'z' {
+		return string(key[0]-'a'+'A') + key[1:] + suffix
+	}
+	return key + suffix
+}
+
+func compareRoots(a, b root) int {
+	return strings.Compare(rootKey(a), rootKey(b))
 }
 
 var lineSuffix = regexp.MustCompile(`^:(\d+)(?:-(\d+))?(?::.*)?$`)
@@ -83,6 +100,7 @@ func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan
 	if len(errs) > 0 {
 		return nil, errs
 	}
+	slices.SortFunc(plan.roots, compareRoots)
 	return &plan, nil
 }
 
@@ -227,9 +245,11 @@ func (f Filter) accepts(parts []string, dir bool) bool {
 	return included
 }
 
-// Walk calls emit once per distinct file that supported accepts, deferring
-// line-only files until traversal ends. Nil lines mean the whole file.
-// Traversal continues past errors and returns them.
+// Walk calls emit on the caller goroutine once per supported file, at the first
+// root that reaches it. Roots are ordered by absolute slash path, with a trailing
+// slash for directories. Within each root, files are ordered by relative slash path.
+// Directory walks and plain file roots emit nil lines. Line-only roots emit
+// their merged ranges. Traversal continues past errors and returns them.
 func (p *Plan) Walk(supported func(string) bool, filter Filter, emit func(string, []definition.LineRange)) []error {
 	var errs []error
 	emitted := map[string]bool{}
@@ -240,22 +260,26 @@ func (p *Plan) Walk(supported func(string) bool, filter Filter, emit func(string
 		}
 	}
 	for _, r := range p.roots {
-		if !r.isDir && r.lines == nil && supported(r.abs) {
-			send(r.abs)
-		}
-	}
-	for _, r := range p.roots {
 		if r.isDir {
 			errs = append(errs, walkDir(r.abs, supported, filter, send)...)
-		}
-	}
-	for _, r := range p.roots {
-		if !r.isDir && r.lines != nil && supported(r.abs) && !emitted[r.abs] {
+		} else if !emitted[r.abs] && supported(r.abs) {
 			emitted[r.abs] = true
 			emit(r.abs, r.lines)
 		}
 	}
 	return errs
+}
+
+// Directories must sort as name + "/" so walk order matches the byte order of paths.
+func compareEntries(a, b fs.DirEntry) int {
+	an, bn := a.Name(), b.Name()
+	if len(an) < len(bn) && a.IsDir() && strings.HasPrefix(bn, an) {
+		return int('/') - int(bn[len(an)])
+	}
+	if len(bn) < len(an) && b.IsDir() && strings.HasPrefix(an, bn) {
+		return int(an[len(bn)]) - int('/')
+	}
+	return strings.Compare(an, bn)
 }
 
 func walkDir(start string, supported func(string) bool, filter Filter, send func(string)) []error {
@@ -290,6 +314,7 @@ func walkDir(start string, supported func(string) bool, filter Filter, send func
 			errs = append(errs, err)
 			return
 		}
+		slices.SortFunc(entries, compareEntries)
 		for _, e := range entries {
 			name := e.Name()
 			if name == ".git" || (!filter.hidden && strings.HasPrefix(name, ".")) || e.Type()&fs.ModeSymlink != 0 {

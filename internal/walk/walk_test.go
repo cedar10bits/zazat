@@ -52,7 +52,6 @@ func collect(t *testing.T, cwd string, args ...string) []string {
 	}); len(werrs) > 0 {
 		t.Fatalf("Walk: %v", werrs)
 	}
-	sort.Strings(got)
 	return got
 }
 
@@ -248,8 +247,12 @@ func TestFiltersAndLineArguments(t *testing.T) {
 		t.Fatal(errs)
 	}
 	var got []string
-	plan.Walk(goOnly, filter, func(p string, lines []definition.LineRange) { got = append(got, filepath.Base(p)) })
-	sort.Strings(got)
+	plan.Walk(goOnly, filter, func(p string, lines []definition.LineRange) {
+		if lines != nil {
+			t.Errorf("%s: got lines %v, want whole file", p, lines)
+		}
+		got = append(got, filepath.Base(p))
+	})
 	expect(t, got, "a.go", "colon:part.go")
 	for _, glob := range []string{"!", "[", "{a,b}"} {
 		if _, err := NewFilter(-1, []string{glob}, false); err == nil {

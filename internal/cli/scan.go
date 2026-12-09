@@ -148,24 +148,15 @@ func attribute(defs []definition.Definition, matches []match) []result {
 	return out
 }
 
-func enumerate(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) ([]scanFile, []error) {
-	var files []scanFile
-	errs := plan.Walk(opts.selected, filter, func(abs string, lines []definition.LineRange) {
-		files = append(files, scanFile{abs, displayPath(cwd, abs), lines})
-	})
-	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
-	return files, errs
-}
-
 type scannedFile struct {
 	defs []result
 	src  []byte
 }
 
-// scan calls emit once per file with matching results, in display-path order.
+// scan calls emit once per file with matching results, in walk order.
 // The returned scanResult contains only scan metadata.
 func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter, emit func([]result, []byte)) scanResult {
-	files, walkErrs := enumerate(plan, cwd, opts, filter)
+	var walkErrs []error
 	workers := runtime.GOMAXPROCS(0)
 	type workerState struct {
 		scanResult
@@ -173,15 +164,18 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter, emit f
 		lower      []byte
 		readBuffer []byte
 	}
-	states := make([]workerState, min(workers, len(files)))
+	states := make([]workerState, workers)
 	const windowPerWorker = 64
-	ordered(len(files), workers, windowPerWorker*workers, func(worker, i int) scannedFile {
+	ordered(workers, windowPerWorker*workers, func(yield func(scanFile)) {
+		walkErrs = plan.Walk(opts.selected, filter, func(abs string, lines []definition.LineRange) {
+			yield(scanFile{abs, displayPath(cwd, abs), lines})
+		})
+	}, func(worker int, file scanFile) scannedFile {
 		state := &states[worker]
 		res := &state.scanResult
 		if state.extractors == nil {
 			state.extractors = make(map[*language]definition.Extractor)
 		}
-		file := files[i]
 		abs := file.abs
 		lang := languageFor(abs)
 		ex, ok := state.extractors[lang]

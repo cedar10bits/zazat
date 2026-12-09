@@ -1142,3 +1142,44 @@ func TestScanWriteErrorSuppressesNotices(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr.String())
 	}
 }
+
+func TestScanRootOrder(t *testing.T) {
+	const source = "package p\nfunc A() {}\n"
+	t.Run("overlapping", func(t *testing.T) {
+		cwd := project(t, map[string]string{".hid/a.go": source, "z.go": source})
+		expectScanPaths(t, cwd, []string{".", ".hid"}, "z.go", ".hid/a.go")
+	})
+	t.Run("ancestor", func(t *testing.T) {
+		root := project(t, map[string]string{"proj/a.go": source, "zz/b.go": source})
+		outside := filepath.ToSlash(filepath.Join(root, "zz", "b.go"))
+		expectScanPaths(t, filepath.Join(root, "proj"), []string{".."}, "a.go", outside)
+	})
+	t.Run("mixed", func(t *testing.T) {
+		root := project(t, map[string]string{"proj/-x/f.go": source, "a.go": source})
+		outside := filepath.ToSlash(filepath.Join(root, "a.go"))
+		expectScanPaths(t, filepath.Join(root, "proj"), []string{"./-x", outside}, outside, "-x/f.go")
+	})
+}
+
+func expectScanPaths(t *testing.T, cwd string, args []string, paths ...string) {
+	t.Helper()
+	out, stderr, code := run(t, cwd, append([]string{"--no-signature"}, args...)...)
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	var want []string
+	for _, path := range paths {
+		want = append(want, path+":2-2  function  A")
+	}
+	expectLines(t, out, want...)
+}
+
+func TestScanLineRootOrder(t *testing.T) {
+	const source = "package p\nfunc A() {}\nfunc B() {}\n"
+	root := project(t, map[string]string{"a/x.go": source, "z.go": source})
+	out, stderr, code := run(t, root, "--no-signature", "z.go:3", "a/x.go:3", "a")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "a/x.go:2-2  function  A", "a/x.go:3-3  function  B", "z.go:3-3  function  B")
+}

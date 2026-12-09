@@ -39,7 +39,7 @@ func TestGlobRules(t *testing.T) {
 	}
 }
 
-func TestLinePathsAndStreaming(t *testing.T) {
+func TestLinePathsRootOrder(t *testing.T) {
 	root := repo(t, map[string]string{"a.go": "", "a.go:foo": "", "nested/b.go": ""})
 	p, errs := Prepare(root, []string{"a.go:foo:7:column", "a.go:2", "nested"}, goOnly)
 	if len(errs) == 0 || p != nil {
@@ -57,8 +57,8 @@ func TestLinePathsAndStreaming(t *testing.T) {
 			t.Errorf("ranges %v", lines)
 		}
 	})
-	if strings.Join(got, ",") != "b.go,a.go" {
-		t.Errorf("deferred order %v", got)
+	if strings.Join(got, ",") != "a.go,b.go" {
+		t.Errorf("root order %v", got)
 	}
 	_, errs = Prepare(root, []string{"missing.go", "missing.go"}, goOnly)
 	if len(errs) != 2 || !errs[0].Missing || !errs[1].Missing {
