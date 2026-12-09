@@ -23,8 +23,10 @@ func extractorFor(t *testing.T, path string) *Extractor {
 	return newFn()
 }
 
+var fixturePatterns = []string{"testdata/*.js", "testdata/*.jsx", "testdata/*.ts", "testdata/*.tsx", "testdata/modern/js/*.mjs", "testdata/modern/js/*.js", "testdata/modern/ts/*.ts"}
+
 func TestGolden(t *testing.T) {
-	for _, pattern := range []string{"testdata/*.js", "testdata/*.jsx", "testdata/*.ts", "testdata/*.tsx", "testdata/modern/js/*.mjs", "testdata/modern/js/*.js", "testdata/modern/ts/*.ts"} {
+	for _, pattern := range fixturePatterns {
 		definitiontest.Run(t, pattern, func(path string) definition.Extractor { return extractorFor(t, path) })
 	}
 }
@@ -234,11 +236,40 @@ func TestEmptyMultilineBindingInSignature(t *testing.T) {
 }
 
 func TestParserPanicReturnsParseError(t *testing.T) {
-	var ex Extractor
+	ex := NewTypeScript()
+	if _, err := ex.Extract("before.ts", []byte("export const before = 1;")); err != nil {
+		t.Fatal(err)
+	}
+	scanner := ex.scanner
+	ex.scanner = nil
 	defs, err := ex.Extract("a.ts", []byte("const a = 1;"))
 	if len(defs) != 0 || err == nil || errors.Is(err, definition.ErrSyntax) ||
 		!strings.HasPrefix(err.Error(), "parse failed:") {
 		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+	ex.scanner = scanner
+	src := []byte("const after = 2;")
+	got, err := ex.Extract("after.ts", src)
+	want, wantErr := NewTypeScript().Extract("after.ts", src)
+	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) || len(got) != 1 || got[0].Name != "after" {
+		t.Fatalf("reused extract after panic: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
+	}
+}
+
+func TestExtractorReuseAfterSyntaxError(t *testing.T) {
+	for _, path := range []string{"broken.ts", "broken.js"} {
+		t.Run(path, func(t *testing.T) {
+			ex := extractorFor(t, path)
+			if _, err := ex.Extract(path, []byte("export const before = 1;\nexport function broken( {\n")); !errors.Is(err, definition.ErrSyntax) {
+				t.Fatalf("broken extract: err=%v", err)
+			}
+			src := []byte("export function second(value) { return value; }\n")
+			got, err := ex.Extract("next"+filepath.Ext(path), src)
+			want, wantErr := extractorFor(t, path).Extract("next"+filepath.Ext(path), src)
+			if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) || len(got) != 1 || got[0].Name != "second" {
+				t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
+			}
+		})
 	}
 }
 
@@ -312,5 +343,29 @@ func TestLegacyScriptDiagnosticsKeepOtherErrors(t *testing.T) {
 				t.Errorf("%s: src=%q err=%v, want ErrSyntax", path, src, err)
 			}
 		}
+	}
+}
+
+func TestRetained(t *testing.T) {
+	for _, pattern := range fixturePatterns {
+		definitiontest.Retained(t, pattern, extractorFor(t, pattern))
+	}
+}
+
+func TestExtractorReuseAfterLargeFile(t *testing.T) {
+	ex := NewTypeScript()
+	large := []byte(strings.Repeat("// padding\n", definition.ScratchSourceLimit/10) + "export const first = 1;\n")
+	defs, err := ex.Extract("large.ts", large)
+	if err != nil || len(defs) != 1 || defs[0].Name != "first" {
+		t.Fatalf("large extract: defs=%+v, err=%v", defs, err)
+	}
+	if cap(ex.source.lines) != 0 || cap(ex.source.entries) != 0 || cap(ex.source.tokens) != 0 {
+		t.Fatal("large extract retained scratch")
+	}
+	small := []byte("export function second() {}\n")
+	got, err := ex.Extract("small.ts", small)
+	want, wantErr := NewTypeScript().Extract("small.ts", small)
+	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
 	}
 }

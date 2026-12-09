@@ -295,3 +295,39 @@ func FuzzExtract(f *testing.F) {
 		}
 	})
 }
+
+func TestRetained(t *testing.T) {
+	definitiontest.Retained(t, "testdata/*.py", New())
+	definitiontest.Retained(t, "testdata/*.pyi", New())
+}
+
+func TestExtractorReuseAfterSyntaxError(t *testing.T) {
+	x := New()
+	if _, err := x.Extract("broken.py", []byte("def before():\n    pass\n\ndef broken(:\n    pass\n")); !errors.Is(err, definition.ErrSyntax) {
+		t.Fatalf("broken extract: err=%v", err)
+	}
+	src := []byte("def second():\n    \"\"\"doc\"\"\"\n    pass\n")
+	got, err := x.Extract("next.py", src)
+	want, wantErr := New().Extract("next.py", src)
+	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) || len(got) != 1 || got[0].Name != "second" {
+		t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
+	}
+}
+
+func TestExtractorReuseAfterLargeFile(t *testing.T) {
+	x := New()
+	large := []byte(strings.Repeat("# padding\n", 1<<17) + "__all__ = ['first']\ndef first(): pass\n")
+	defs, err := x.Extract("large.py", large)
+	if err != nil || len(defs) != 2 || defs[1].Name != "first" {
+		t.Fatalf("large extract: defs=%+v, err=%v", defs, err)
+	}
+	if cap(x.source.entries) != 0 || cap(x.source.tokens) != 0 {
+		t.Fatal("large extract retained render scratch")
+	}
+	small := []byte("def second():\n    \"\"\"doc\"\"\"\n    pass\n")
+	got, err := x.Extract("small.py", small)
+	want, wantErr := New().Extract("small.py", small)
+	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
+	}
+}

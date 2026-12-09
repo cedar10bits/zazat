@@ -14,7 +14,7 @@ import (
 	"github.com/cedar10bits/zazat/internal/srctext"
 )
 
-type Extractor struct{}
+type Extractor struct{ source }
 
 func New() *Extractor { return &Extractor{} }
 
@@ -26,14 +26,25 @@ type entry struct {
 }
 
 type source struct {
-	path     string
-	src      []byte
-	file     *token.File
-	comments []sourceRange
-	entries  []entry
+	path              string
+	src               []byte
+	file              *token.File
+	files             *token.FileSet
+	tokens, collapsed []srctext.Token
+	comments          []sourceRange
+	entries           []entry
 }
 
-func (*Extractor) Extract(path string, src []byte) ([]definition.Definition, error) {
+func (x *Extractor) Extract(path string, src []byte) ([]definition.Definition, error) {
+	s := &x.source
+	*s = source{entries: s.entries[:0], comments: s.comments[:0], tokens: s.tokens[:0], collapsed: s.collapsed[:0]}
+	defer func() {
+		s.path, s.src, s.file, s.files = "", nil, nil, nil
+		clear(s.entries)
+		if len(src) > definition.ScratchSourceLimit {
+			x.source = source{}
+		}
+	}()
 	files := token.NewFileSet()
 	file, err := parser.ParseFile(files, path, src, parser.ParseComments|parser.SkipObjectResolution|parser.AllErrors)
 	if file == nil || !file.Package.IsValid() {
@@ -42,7 +53,7 @@ func (*Extractor) Extract(path string, src []byte) ([]definition.Definition, err
 		}
 		return nil, definition.ErrSyntax
 	}
-	s := source{path: path, src: src, file: files.File(file.Package)}
+	s.path, s.src, s.file, s.files = path, src, files.File(file.Package), files
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			start := s.file.Offset(comment.Pos())

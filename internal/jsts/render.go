@@ -1,7 +1,7 @@
 package jsts
 
 import (
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/shim/ast"
@@ -106,11 +106,12 @@ func (f *source) render(n *ast.Node, from, to int) string {
 	if from >= to {
 		return ""
 	}
-	var tokens []srctext.Token
-	f.collect(n, from, to, &tokens)
-	sort.SliceStable(tokens, func(i, j int) bool { return tokens[i].Start < tokens[j].Start })
-	kept := tokens[:0]
-	for _, t := range tokens {
+	f.tokens = f.tokens[:0]
+	defer func() { clear(f.tokens) }()
+	f.collect(n, from, to, &f.tokens)
+	slices.SortStableFunc(f.tokens, func(a, b srctext.Token) int { return a.Start - b.Start })
+	kept := f.tokens[:0]
+	for _, t := range f.tokens {
 		if len(kept) == 0 || kept[len(kept)-1].End <= t.Start {
 			kept = append(kept, t)
 		}

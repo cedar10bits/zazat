@@ -2,12 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,6 +98,7 @@ func TestPrefilterScan(t *testing.T) {
 	root := project(t, map[string]string{
 		"nested.py": "class Outer:\n    class Inner:\n        def run(self):\n            return 42\n",
 		"hint.py":   "class Other:\n    def Foo(self): pass\n",
+		"hint2.py":  "class Another:\n    def Foo(self): pass\n",
 		"other.py":  "class Other:\n    def unrelated(self): pass\n",
 		"names.go":  "\ufeffpackage p\r\nfunc Parſe() {}\r\nfunc FOO() {}\r\n",
 		"upper.go":  "package p\nfunc PARSE() {}\n",
@@ -116,7 +119,7 @@ func TestPrefilterScan(t *testing.T) {
 		{"long s fold", []string{"fold.go", "--name", "^s$", "-i"}},
 		{"container hint", []string{"--in", "Foo", "--name", "bar"}},
 		{"container exists", []string{"--in", "Outer.Inner", "--name", "absent"}},
-		{"line notices", []string{"nested.py:3", "other.py:80", "--name", "absent"}},
+		{"line notices", []string{"nested.py:3", "nested.py:80", "other.py:2", "other.py:80", "--name", "absent"}},
 		{"body", []string{"--name", "Parſe", "--body"}},
 		{"grep", []string{"--grep", "return", "--name", "run"}},
 	} {
@@ -129,11 +132,33 @@ func TestPrefilterScan(t *testing.T) {
 			if errs != nil {
 				t.Fatal(errs)
 			}
-			got := scan(plan, root, cfg.opts, cfg.filter)
+			type collectedScan struct {
+				files []scannedFile
+				meta  scanResult
+			}
+			collect := func() collectedScan {
+				var collected collectedScan
+				collected.meta = scan(plan, root, cfg.opts, cfg.filter, func(defs []result, src []byte) {
+					collected.files = append(collected.files, scannedFile{defs, src})
+				})
+				meta := &collected.meta
+				slices.Sort(meta.syntax)
+				slices.Sort(meta.minified)
+				slices.Sort(meta.inMembers)
+				slices.SortFunc(meta.notices, func(a, b lineNotice) int {
+					return cmp.Or(cmp.Compare(a.path, b.path), cmp.Compare(a.lines.Start, b.lines.Start), cmp.Compare(a.lines.End, b.lines.End))
+				})
+				slices.SortFunc(meta.rangeErrors, func(a, b lineRangeError) int {
+					return cmp.Or(cmp.Compare(a.path, b.path), cmp.Compare(a.line, b.line), cmp.Compare(a.count, b.count))
+				})
+				slices.SortFunc(meta.errs, func(a, b error) int {
+					return cmp.Compare(a.Error(), b.Error())
+				})
+				return collected
+			}
+			got := collect()
 			cfg.opts.prefilter = nil
-			want := scan(plan, root, cfg.opts, cfg.filter)
-			sortResults(got.defs)
-			sortResults(want.defs)
+			want := collect()
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("filtered scan = %+v\nunfiltered scan = %+v", got, want)
 			}

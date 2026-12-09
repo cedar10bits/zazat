@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/cedar10bits/zazat/internal/definition"
 	"io"
+	"strconv"
 	"strings"
+
+	"github.com/cedar10bits/zazat/internal/definition"
 )
 
 type lineFormat struct {
@@ -20,18 +22,32 @@ func (f lineFormat) startLine(d definition.Definition) int {
 	return d.StartLine
 }
 
-func formatLine(d definition.Definition, format lineFormat) string {
-	location := fmt.Sprintf("%s:%d-%d", d.Path, format.startLine(d), d.EndLine)
-	if format.noSignature {
-		return fmt.Sprintf("%s  %s  %s", location, d.Kind, d.QualifiedName())
+func appendLine(dst []byte, d *definition.Definition, format lineFormat) []byte {
+	dst = append(dst, d.Path...)
+	dst = append(dst, ':')
+	dst = strconv.AppendInt(dst, int64(format.startLine(*d)), 10)
+	dst = append(dst, '-')
+	dst = strconv.AppendInt(dst, int64(d.EndLine), 10)
+	dst = append(dst, ' ', ' ')
+	if format.noSignature || format.long {
+		dst = append(dst, d.Kind...)
+		dst = append(dst, ' ', ' ')
+		if d.Container != "" {
+			dst = append(dst, d.Container...)
+			dst = append(dst, '.')
+		}
+		dst = append(dst, d.Name...)
+		if format.noSignature {
+			return append(dst, '\n')
+		}
+		dst = append(dst, ' ', ' ')
+	} else if d.Container != "" && !format.containerKnown && !d.ContainerInSignature {
+		dst = append(dst, '[')
+		dst = append(dst, d.Container...)
+		dst = append(dst, ']', ' ')
 	}
-	if format.long {
-		return fmt.Sprintf("%s  %s  %s  %s", location, d.Kind, d.QualifiedName(), d.Signature)
-	}
-	if d.Container != "" && !format.containerKnown && !d.ContainerInSignature {
-		return fmt.Sprintf("%s  [%s] %s", location, d.Container, d.Signature)
-	}
-	return location + "  " + d.Signature
+	dst = append(dst, d.Signature...)
+	return append(dst, '\n')
 }
 
 type bodyLine struct {
@@ -61,32 +77,53 @@ func bodyLines(d definition.Definition, format lineFormat, source [][]byte) []bo
 	return lines
 }
 
-func writeDefinitions(out io.Writer, defs []result, format lineFormat, sources map[string][]byte, noLimit bool) int {
-	var path string
+type sink interface {
+	write(defs []result, src []byte)
+	counts() (cut, capped int)
+}
+
+type outputState struct {
+	format                 lineFormat
+	noLimit                bool
+	remaining, cut, capped int
+	line                   []byte
+}
+
+func (s *outputState) counts() (int, int) {
+	return s.cut, s.capped
+}
+
+type definitionWriter struct {
+	outputState
+	out           io.Writer
+	body, started bool
+}
+
+func (w *definitionWriter) write(defs []result, src []byte) {
+	out, format, noLimit := w.out, w.format, w.noLimit
 	var sourceLines [][]byte
+	if w.body {
+		sourceLines = bytes.Split(src, []byte("\n"))
+	}
 	var previousStart, previousEnd int
-	remaining, cut := defaultBodyLimit, 0
-	for i, d := range defs {
-		if sources != nil && i > 0 {
+	for _, d := range defs {
+		if w.body && w.started {
 			fmt.Fprintln(out)
 		}
-		fmt.Fprintln(out, formatLine(d.Definition, format))
-		if sources == nil {
+		w.started = true
+		w.line = appendLine(w.line[:0], d.Definition, format)
+		_, _ = out.Write(w.line)
+		if !w.body {
 			continue
 		}
-		if d.Path != path {
-			path = d.Path
-			sourceLines = bytes.Split(sources[path], []byte("\n"))
-			previousStart, previousEnd = 0, 0
-		}
-		start, end := format.startLine(d.Definition), d.EndLine
+		start, end := format.startLine(*d.Definition), d.EndLine
 		if start >= previousStart && end <= previousEnd {
 			continue
 		}
 		printedEnd := start - 1
-		for _, line := range bodyLines(d.Definition, format, sourceLines) {
-			if !noLimit && remaining == 0 {
-				cut++
+		for _, line := range bodyLines(*d.Definition, format, sourceLines) {
+			if !noLimit && w.remaining == 0 {
+				w.cut++
 				break
 			}
 			if format.numberedBody {
@@ -97,23 +134,28 @@ func writeDefinitions(out io.Writer, defs []result, format lineFormat, sources m
 			}
 			fmt.Fprintln(out, line.text)
 			printedEnd = line.end
-			remaining--
+			w.remaining--
 		}
 		if printedEnd >= start {
 			previousStart, previousEnd = start, printedEnd
 		}
 	}
-	return cut
 }
 
-func writeMatches(out io.Writer, defs []result, format lineFormat, noLimit bool) (cut, capped int) {
-	remaining := defaultBodyLimit
+type matchWriter struct {
+	outputState
+	out io.Writer
+}
+
+func (w *matchWriter) write(defs []result, _ []byte) {
+	out, format, noLimit := w.out, w.format, w.noLimit
 	var shown *result
 	for i := range defs {
 		d := &defs[i]
-		fmt.Fprintln(out, formatLine(d.Definition, format))
+		w.line = appendLine(w.line[:0], d.Definition, format)
+		_, _ = out.Write(w.line)
 		// Equal extents receive identical matches, so one copy is enough.
-		if shown != nil && shown.Path == d.Path && shown.DocStartLine == d.DocStartLine && shown.EndLine == d.EndLine {
+		if shown != nil && shown.DocStartLine == d.DocStartLine && shown.EndLine == d.EndLine {
 			continue
 		}
 		shown = d
@@ -122,17 +164,17 @@ func writeMatches(out io.Writer, defs []result, format lineFormat, noLimit bool)
 			show = defaultMatchLimit
 		}
 		omitted := len(d.matches) - show
-		if !noLimit && show > remaining {
-			show = remaining
-			cut++
+		if !noLimit && show > w.remaining {
+			show = w.remaining
+			w.cut++
 			shown = nil
 		} else if omitted > 0 {
-			capped++
+			w.capped++
 		}
 		for _, m := range d.matches[:show] {
 			fmt.Fprintf(out, "%d\t%s\n", m.Line, m.Text)
 		}
-		remaining -= show
+		w.remaining -= show
 		if omitted > 0 && shown != nil {
 			noun := "lines"
 			if omitted == 1 {
@@ -141,7 +183,6 @@ func writeMatches(out io.Writer, defs []result, format lineFormat, noLimit bool)
 			fmt.Fprintf(out, "\t... %d more matching %s\n", omitted, noun)
 		}
 	}
-	return cut, capped
 }
 
 type jsonDefinition struct {
@@ -163,12 +204,18 @@ type jsonDefinition struct {
 	MatchesOmitted int             `json:"matches_omitted,omitempty"`
 }
 
-func writeJSON(out io.Writer, defs []result, format lineFormat, sources map[string][]byte, noLimit bool) (cut, capped int) {
-	enc := json.NewEncoder(out)
-	enc.SetEscapeHTML(false)
-	remaining := defaultBodyLimit
-	var path string
+type jsonWriter struct {
+	outputState
+	enc  *json.Encoder
+	body bool
+}
+
+func (w *jsonWriter) write(defs []result, src []byte) {
+	format, noLimit := w.format, w.noLimit
 	var sourceLines [][]byte
+	if w.body {
+		sourceLines = bytes.Split(src, []byte("\n"))
+	}
 	for _, d := range defs {
 		j := jsonDefinition{Kind: d.Kind, Subkind: d.Subkind, Name: d.Name, QualifiedName: d.QualifiedName(), Exported: d.Exported, Language: d.Language, Path: d.Path, StartLine: d.StartLine, EndLine: d.EndLine, DocStartLine: d.DocStartLine}
 		if d.Container != "" {
@@ -178,22 +225,18 @@ func writeJSON(out io.Writer, defs []result, format lineFormat, sources map[stri
 			j.Signature = &d.Signature
 			j.DeclaredType = d.DeclaredType
 		}
-		if sources != nil {
-			if path != d.Path {
-				path = d.Path
-				sourceLines = bytes.Split(sources[path], []byte("\n"))
-			}
-			lines := bodyLines(d.Definition, format, sourceLines)
-			if noLimit || len(lines) <= remaining {
+		if w.body {
+			lines := bodyLines(*d.Definition, format, sourceLines)
+			if noLimit || len(lines) <= w.remaining {
 				parts := make([]string, len(lines))
 				for i, line := range lines {
 					parts[i] = line.text
 				}
 				body := strings.Join(parts, "\n")
 				j.Body = &body
-				remaining -= len(lines)
+				w.remaining -= len(lines)
 			} else {
-				cut++
+				w.cut++
 			}
 		}
 		matches := d.matches
@@ -202,28 +245,30 @@ func writeJSON(out io.Writer, defs []result, format lineFormat, sources map[stri
 			omitted = len(matches) - defaultMatchLimit
 			matches = matches[:defaultMatchLimit]
 		}
-		if n := len(matches); noLimit || n <= remaining {
+		if n := len(matches); noLimit || n <= w.remaining {
 			j.Matches = matches
 			j.MatchesOmitted = omitted
-			remaining -= n
+			w.remaining -= n
 			if omitted > 0 {
-				capped++
+				w.capped++
 			}
 		} else {
-			cut++
+			w.cut++
 		}
-		_ = enc.Encode(j)
+		_ = w.enc.Encode(j)
 	}
-	return cut, capped
 }
 
-func writeOutput(out io.Writer, defs []result, cfg config, sources map[string][]byte) (int, int) {
+func newSink(out io.Writer, cfg config) sink {
+	state := outputState{format: cfg.format, noLimit: cfg.noLimit, remaining: defaultBodyLimit}
 	switch {
 	case cfg.jsonOutput:
-		return writeJSON(out, defs, cfg.format, sources, cfg.noLimit)
+		enc := json.NewEncoder(out)
+		enc.SetEscapeHTML(false)
+		return &jsonWriter{outputState: state, enc: enc, body: cfg.opts.body}
 	case cfg.opts.grep != nil:
-		return writeMatches(out, defs, cfg.format, cfg.noLimit)
+		return &matchWriter{outputState: state, out: out}
 	default:
-		return writeDefinitions(out, defs, cfg.format, sources, cfg.noLimit), 0
+		return &definitionWriter{outputState: state, out: out, body: cfg.opts.body}
 	}
 }

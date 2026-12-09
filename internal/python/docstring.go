@@ -58,7 +58,7 @@ func (f *source) docstring(s pyparse.Stmt) (definition.LineRange, bool) {
 				content = strings.ReplaceAll(content, "\\\r\n", " \r\n")
 			}
 			if i := strings.IndexFunc(content, func(r rune) bool { return !unicode.IsSpace(r) }); i >= 0 {
-				summary = f.Line(t.Start) + strings.Count(content[:i], "\n")
+				summary = f.Line(t.Start()) + strings.Count(content[:i], "\n")
 			}
 		}
 	}

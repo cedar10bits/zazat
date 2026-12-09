@@ -23,7 +23,7 @@ func (s *source) render(node ast.Node, r sourceRange) string {
 	}
 	from, to := s.file.Offset(r.start), s.file.Offset(r.end)
 	src := s.src[from:to]
-	var collapsed []srctext.Token
+	s.collapsed = s.collapsed[:0]
 	if bytes.ContainsRune(src, '\n') {
 		ast.Inspect(node, func(node ast.Node) bool {
 			if node == nil || node.Pos() >= r.end {
@@ -45,14 +45,16 @@ func (s *source) render(node ast.Node, r sourceRange) string {
 			if !bytes.ContainsRune(src[start:end], '\n') {
 				return true
 			}
-			collapsed = append(collapsed, srctext.Token{Text: text, Start: start, End: end})
+			s.collapsed = append(s.collapsed, srctext.Token{Text: text, Start: start, End: end})
 			return false
 		})
 	}
-	file := token.NewFileSet().AddFile("", -1, len(src))
+	collapsed := s.collapsed
+	file := s.files.AddFile("", -1, len(src))
 	var scan scanner.Scanner
 	scan.Init(file, src, nil, 0)
-	var toks []srctext.Token
+	s.tokens = s.tokens[:0]
+	defer func() { clear(s.tokens) }()
 	for {
 		pos, tok, lit := scan.Scan()
 		if tok == token.EOF {
@@ -67,7 +69,7 @@ func (s *source) render(node ast.Node, r sourceRange) string {
 		}
 		if len(collapsed) > 0 && start >= collapsed[0].Start {
 			if start == collapsed[0].Start {
-				toks = append(toks, collapsed[0])
+				s.tokens = append(s.tokens, collapsed[0])
 			}
 			continue
 		}
@@ -90,7 +92,7 @@ func (s *source) render(node ast.Node, r sourceRange) string {
 		if tok == token.STRING && strings.ContainsAny(text, "\r\n") {
 			text = "…"
 		}
-		toks = append(toks, srctext.Token{Text: text, Start: start, End: end})
+		s.tokens = append(s.tokens, srctext.Token{Text: text, Start: start, End: end})
 	}
-	return srctext.Join(src, toks, "()[]")
+	return srctext.Join(src, s.tokens, "()[]")
 }

@@ -107,16 +107,23 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	res := scan(plan, cwd, cfg.opts, cfg.filter)
-	sortResults(res.defs)
-	defs := res.defs
-	o := outcome{total: len(defs), ambiguity: ambiguityNotice(defs, cfg.opts), opts: cfg.opts, grepBodyNotice: cfg.grepBodyNotice, fieldsHint: cfg.fieldsHint}
-	if !cfg.noLimit && len(defs) > cfg.limit {
-		defs = defs[:cfg.limit]
-	}
-	o.shown = len(defs)
 	out := bufio.NewWriter(stdout)
-	o.cut, o.capped = writeOutput(out, defs, cfg, res.sources)
+	sink := newSink(out, cfg)
+	ambiguity := newAmbiguityTracker(cfg.opts)
+	o := outcome{opts: cfg.opts, grepBodyNotice: cfg.grepBodyNotice, fieldsHint: cfg.fieldsHint}
+	res := scan(plan, cwd, cfg.opts, cfg.filter, func(defs []result, src []byte) {
+		o.total += len(defs)
+		ambiguity.add(defs)
+		if !cfg.noLimit {
+			defs = defs[:min(len(defs), cfg.limit-o.shown)]
+		}
+		if len(defs) > 0 {
+			o.shown += len(defs)
+			sink.write(defs, src)
+		}
+	})
+	o.ambiguity = ambiguity.notice()
+	o.cut, o.capped = sink.counts()
 	if err := out.Flush(); err != nil {
 		fmt.Fprintf(stderr, "zazat: write: %v\n", err)
 		return 2

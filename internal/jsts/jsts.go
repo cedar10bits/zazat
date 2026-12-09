@@ -20,11 +20,18 @@ type Extractor struct {
 	kind     parser.ScriptKind
 	language string
 	scanner  *scanner.Scanner
+	source   source
 }
 
-func NewTypeScript() *Extractor { return &Extractor{parser.TS, "typescript", scanner.New()} }
-func NewTSX() *Extractor        { return &Extractor{parser.TSX, "typescript", scanner.New()} }
-func NewJavaScript() *Extractor { return &Extractor{parser.JS, "javascript", scanner.New()} }
+func NewTypeScript() *Extractor {
+	return &Extractor{kind: parser.TS, language: "typescript", scanner: scanner.New()}
+}
+func NewTSX() *Extractor {
+	return &Extractor{kind: parser.TSX, language: "typescript", scanner: scanner.New()}
+}
+func NewJavaScript() *Extractor {
+	return &Extractor{kind: parser.JS, language: "javascript", scanner: scanner.New()}
+}
 
 type entry struct {
 	def      definition.Definition
@@ -38,17 +45,27 @@ type source struct {
 	lines       []int
 	exportNames map[string]bool
 	entries     []entry
+	tokens      []srctext.Token
 }
 
 func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definition, err error) {
+	size := len(src)
+	f := &x.source
+	*f = source{x: x, lines: f.lines[:0], entries: f.entries[:0], tokens: f.tokens[:0]}
 	defer func() {
+		f.path, f.text, f.src, f.exportNames = "", "", nil, nil
+		clear(f.entries)
+		if size > definition.ScratchSourceLimit {
+			x.source = source{}
+		}
 		if failure := recover(); failure != nil {
 			defs, err = nil, fmt.Errorf("parse failed: %v", failure)
 		}
 	}()
 	// tsc recognizes a shebang only at byte zero.
 	src = bytes.TrimPrefix(src, []byte("\uFEFF"))
-	f := source{x: x, path: path, text: string(src), src: src, lines: []int{0}}
+	f.path, f.text, f.src = path, string(src), src
+	f.lines = append(f.lines, 0)
 	sf := parser.Parse(path, f.text, x.kind)
 	for i, c := range src {
 		if c == '\n' {
@@ -61,12 +78,11 @@ func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definiti
 	for _, n := range sf.Statements.Nodes {
 		f.walk(n)
 	}
-	sort.SliceStable(f.entries, func(i, j int) bool {
-		a, b := f.entries[i], f.entries[j]
+	slices.SortStableFunc(f.entries, func(a, b entry) int {
 		if a.def.StartLine != b.def.StartLine {
-			return a.def.StartLine < b.def.StartLine
+			return a.def.StartLine - b.def.StartLine
 		}
-		return a.nameByte < b.nameByte
+		return a.nameByte - b.nameByte
 	})
 	defs = make([]definition.Definition, len(f.entries))
 	for i, en := range f.entries {

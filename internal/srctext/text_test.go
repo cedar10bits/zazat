@@ -49,3 +49,11 @@ func TestStartsOwnLine(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinReplacementText(t *testing.T) {
+	src := []byte("f(\n value,\n)")
+	tokens := []Token{{"f", 0, 1}, {"(", 1, 2}, {"…", 4, 9}, {",", 9, 10}, {")", 11, 12}}
+	if got := Join(src, tokens, "()"); got != "f(…)" {
+		t.Errorf("Join = %q, want %q", got, "f(…)")
+	}
+}

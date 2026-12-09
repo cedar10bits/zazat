@@ -1,6 +1,10 @@
 package pyparse
 
-import "bytes"
+import (
+	"bytes"
+	"errors"
+	"math"
+)
 
 type StmtKind uint8
 
@@ -29,19 +33,81 @@ type Stmt struct {
 	Assignment Assignment
 }
 
+type Parser struct {
+	tokens, comments []Token
+	lines            []int
+	stmts            runs[Stmt]
+	shapes           runs[Shape]
+	blocks           []Block
+	parts            [][]Token
+}
+
+// Release invalidates the last File and clears references held by scratch.
+func (p *Parser) Release() {
+	p.stmts.reset()
+	p.shapes.reset()
+	clear(p.blocks)
+	clear(p.parts)
+	p.blocks, p.parts = p.blocks[:0], p.parts[:0]
+}
+
+type runs[T any] struct {
+	stack, arena []T
+}
+
+func (r *runs[T]) take(start int) []T {
+	if start == len(r.stack) {
+		return nil
+	}
+	from := len(r.arena)
+	r.arena = append(r.arena, r.stack[start:]...)
+	clear(r.stack[start:])
+	r.stack = r.stack[:start]
+	return r.arena[from:len(r.arena):len(r.arena)]
+}
+
+func (r *runs[T]) reset() {
+	clear(r.stack)
+	clear(r.arena)
+	r.stack, r.arena = r.stack[:0], r.arena[:0]
+}
+
 type parser struct {
 	*File
+	*Parser
 	at int
 }
 
-func Parse(src []byte) *File {
-	p := parser{File: lex(src)}
-	p.Root = p.block(false, 0)
-	return p.File
+// ErrTooLarge reports a source that exceeds the supported offset range.
+var ErrTooLarge = errors.New("source too large (max 4 GiB)")
+
+func Parse(src []byte) (*File, error) {
+	return new(Parser).Parse(src)
+}
+
+// Parse returns a File valid until the next Parse or Release on p. The source
+// must remain unchanged while the File is in use.
+func (p *Parser) Parse(src []byte) (*File, error) {
+	return p.parseLimited(src, math.MaxUint32)
+}
+
+func (p *Parser) parseLimited(src []byte, limit uint64) (*File, error) {
+	p.Release()
+	if uint64(len(src)) > limit {
+		return nil, ErrTooLarge
+	}
+	state := parser{File: p.lex(src), Parser: p}
+	state.Root = state.block(false, 0)
+	return state.File, nil
+}
+
+func (p *parser) saveBlock(b Block) *Block {
+	p.blocks = append(p.blocks, b)
+	return &p.blocks[len(p.blocks)-1]
 }
 
 func (p *parser) block(match bool, depth int) Block {
-	var b Block
+	start := len(p.stmts.stack)
 	var decorators [][]Token
 	for {
 		t := p.Tokens[p.at]
@@ -50,16 +116,23 @@ func (p *parser) block(match bool, depth int) Block {
 			if len(decorators) > 0 {
 				p.Malformed = true
 			}
-			b.End = t.Start
 			if t.Kind == Dedent {
 				p.at++
+			}
+			b := Block{End: t.Start()}
+			if depth == 0 {
+				if len(p.stmts.stack) != 0 {
+					b.Stmts = p.stmts.stack[:len(p.stmts.stack):len(p.stmts.stack)]
+				}
+			} else {
+				b.Stmts = p.stmts.take(start)
 			}
 			return b
 		case Indent:
 			p.Malformed = true
 			p.at++
 			body := p.suite(false, depth)
-			b.Stmts = append(b.Stmts, Stmt{Kind: Stray, Start: t.Start, End: body.End, Body: &body})
+			p.stmts.stack = append(p.stmts.stack, Stmt{Kind: Stray, Start: t.Start(), End: body.End, Body: p.saveBlock(body)})
 		default:
 			start := p.at
 			for p.Tokens[p.at].Kind != Newline {
@@ -72,14 +145,14 @@ func (p *parser) block(match bool, depth int) Block {
 				decorators = nil
 				continue
 			}
-			if p.Text(ts[0]) == "@" {
+			if p.TextIs(ts[0], "@") {
 				decorators = append(decorators, ts)
 				continue
 			}
 			stmt := p.head(ts, match, lineEnd.Recovered)
 			if len(decorators) > 0 {
 				if stmt.Kind == Def || stmt.Kind == Class {
-					stmt.Start = decorators[0][0].Start
+					stmt.Start = decorators[0][0].Start()
 					stmt.Decorators = decorators
 				} else {
 					p.Malformed = true
@@ -88,26 +161,28 @@ func (p *parser) block(match bool, depth int) Block {
 			}
 			switch stmt.Kind {
 			case Simple:
-				b.Stmts = append(b.Stmts, p.simple(ts, false)...)
+				p.simple(ts, false)
 				continue
 			case Def, Class, Compound:
 				headEnd := min(stmt.Colon+1, len(ts))
 				rest := ts[headEnd:]
 				switch {
 				case len(rest) > 0:
-					body := Block{Stmts: p.simple(rest, true), End: stmt.End}
-					stmt.Body = &body
+					bodyStart := len(p.stmts.stack)
+					p.simple(rest, true)
+					body := Block{Stmts: p.stmts.take(bodyStart), End: stmt.End}
+					stmt.Body = p.saveBlock(body)
 				case p.Tokens[p.at].Kind == Indent:
 					p.at++
-					body := p.suite(p.Text(ts[0]) == "match", depth)
-					stmt.Body = &body
-					headByte := ts[headEnd-1].End
+					body := p.suite(p.TextIs(ts[0], "match"), depth)
+					stmt.Body = p.saveBlock(body)
+					headByte := ts[headEnd-1].End()
 					stmt.End = headByte + len(bytes.TrimRight(p.Source[headByte:body.End], " \t\r\n\f"))
 				default:
 					p.Malformed = true
 				}
 			}
-			b.Stmts = append(b.Stmts, stmt)
+			p.stmts.stack = append(p.stmts.stack, stmt)
 		}
 	}
 }
@@ -125,27 +200,27 @@ func (p *parser) suite(match bool, depth int) Block {
 		case Dedent:
 			balance--
 		case EOF:
-			return Block{End: t.Start}
+			return Block{End: t.Start()}
 		}
 		if balance == 0 {
 			p.at++
-			return Block{End: t.Start}
+			return Block{End: t.Start()}
 		}
 	}
 }
 
 func (p *parser) head(ts []Token, match, recovered bool) Stmt {
-	s := Stmt{Tokens: ts, Start: ts[0].Start, End: ts[len(ts)-1].End, Colon: -1}
-	first := p.Text(ts[0])
+	s := Stmt{Tokens: ts, Start: ts[0].Start(), End: ts[len(ts)-1].End(), Colon: -1}
+	first := p.tokenBytes(ts[0])
 	i := 0
-	if first == "async" && len(ts) > 1 {
-		next := p.Text(ts[1])
-		if next == "def" || next == "for" || next == "with" {
+	if string(first) == "async" && len(ts) > 1 {
+		next := p.tokenBytes(ts[1])
+		if string(next) == "def" || string(next) == "for" || string(next) == "with" {
 			i = 1
 			first = next
 		}
 	}
-	if first == "def" || first == "class" {
+	if string(first) == "def" || string(first) == "class" {
 		if i+1 < len(ts) && p.identifier(ts[i+1]) {
 			s.Name = ts[i+1]
 			j := i + 2
@@ -156,11 +231,11 @@ func (p *parser) head(ts []Token, match, recovered bool) Stmt {
 			if params {
 				j = p.groupEnd(ts, j)
 			}
-			if (first == "class" || params) && j > 0 {
+			if (string(first) == "class" || params) && j > 0 {
 				switch {
 				case p.is(ts, j, ":"):
 					s.Colon = j
-				case first == "def" && p.is(ts, j, "->"):
+				case string(first) == "def" && p.is(ts, j, "->"):
 					if colon := p.find(ts[j+1:], ":"); colon > 0 {
 						s.Colon = j + 1 + colon
 					}
@@ -171,7 +246,7 @@ func (p *parser) head(ts []Token, match, recovered bool) Stmt {
 			}
 			if s.Colon >= 0 {
 				s.Kind = Def
-				if first == "class" {
+				if string(first) == "class" {
 					s.Kind = Class
 				}
 				return s
@@ -181,7 +256,7 @@ func (p *parser) head(ts []Token, match, recovered bool) Stmt {
 		return s
 	}
 	colon := p.find(ts, ":")
-	if hardCompound(first) || first == "case" && match || colon == len(ts)-1 {
+	if hardCompound(first) || string(first) == "case" && match || colon == len(ts)-1 {
 		if colon < 0 {
 			p.Malformed = true
 			return s
@@ -191,26 +266,26 @@ func (p *parser) head(ts []Token, match, recovered bool) Stmt {
 	return s
 }
 
-func hardCompound(s string) bool {
-	switch s {
+func hardCompound(s []byte) bool {
+	switch string(s) {
 	case "if", "elif", "else", "while", "for", "try", "except", "finally", "with":
 		return true
 	}
 	return false
 }
 
-func (p *parser) simple(ts []Token, inline bool) []Stmt {
-	var out []Stmt
+func (p *parser) simple(ts []Token, inline bool) {
+	defer p.releaseParts(len(p.parts))
 	for _, part := range p.split(ts, ";") {
 		if len(part) == 0 {
 			continue
 		}
-		s := Stmt{Tokens: part, Start: part[0].Start, End: part[len(part)-1].End}
-		first := p.Text(part[0])
-		if inline && (hardCompound(first) || first == "def" || first == "class" || first == "async" && len(part) > 1 && (p.is(part, 1, "def") || p.is(part, 1, "with") || p.is(part, 1, "for"))) {
+		s := Stmt{Tokens: part, Start: part[0].Start(), End: part[len(part)-1].End()}
+		first := p.tokenBytes(part[0])
+		if inline && (hardCompound(first) || string(first) == "def" || string(first) == "class" || string(first) == "async" && len(part) > 1 && (p.is(part, 1, "def") || p.is(part, 1, "with") || p.is(part, 1, "for"))) {
 			p.Malformed = true
 		}
-		if first == "type" && len(part) > 2 && p.identifier(part[1]) && (p.is(part, 2, "[") || p.is(part, 2, "=")) {
+		if string(first) == "type" && len(part) > 2 && p.identifier(part[1]) && (p.is(part, 2, "[") || p.is(part, 2, "=")) {
 			equal := 2
 			if p.is(part, equal, "[") {
 				equal = p.groupEnd(part, equal)
@@ -223,7 +298,6 @@ func (p *parser) simple(ts []Token, inline bool) []Stmt {
 		} else {
 			s.Assignment = p.assignment(part)
 		}
-		out = append(out, s)
+		p.stmts.stack = append(p.stmts.stack, s)
 	}
-	return out
 }

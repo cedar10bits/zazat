@@ -4,6 +4,7 @@ package python
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -12,7 +13,10 @@ import (
 	"github.com/cedar10bits/zazat/internal/srctext"
 )
 
-type Extractor struct{}
+type Extractor struct {
+	parser pyparse.Parser
+	source source
+}
 
 func New() *Extractor { return &Extractor{} }
 
@@ -26,25 +30,39 @@ type source struct {
 	path       string
 	all        map[string]bool
 	entries    []entry
+	tokens     []srctext.Token
 	docstrings []definition.LineRange
 }
 
-func (*Extractor) Extract(path string, src []byte) (defs []definition.Definition, err error) {
+func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definition, err error) {
+	f := &x.source
+	*f = source{path: path, entries: f.entries[:0], tokens: f.tokens[:0]}
 	defer func() {
+		f.File, f.path, f.all, f.docstrings = nil, "", nil, nil
+		clear(f.entries)
+		if len(src) > definition.ScratchSourceLimit {
+			x.source = source{}
+			x.parser = pyparse.Parser{}
+		} else {
+			x.parser.Release()
+		}
 		if failure := recover(); failure != nil {
 			defs, err = nil, fmt.Errorf("parse failed: %v", failure)
 		}
 	}()
-	f := source{File: pyparse.Parse(bytes.TrimPrefix(src, []byte("\uFEFF"))), path: path}
+	file, err := x.parser.Parse(bytes.TrimPrefix(src, []byte("\uFEFF")))
+	if err != nil {
+		return nil, err
+	}
+	f.File = file
 	f.loadAll()
 	f.collectDocstrings(&f.Root)
 	f.walk(&f.Root, "")
-	sort.SliceStable(f.entries, func(i, j int) bool {
-		a, b := f.entries[i], f.entries[j]
+	slices.SortStableFunc(f.entries, func(a, b entry) int {
 		if a.def.StartLine != b.def.StartLine {
-			return a.def.StartLine < b.def.StartLine
+			return a.def.StartLine - b.def.StartLine
 		}
-		return a.nameByte < b.nameByte
+		return a.nameByte - b.nameByte
 	})
 	defs = make([]definition.Definition, len(f.entries))
 	for i, e := range f.entries {
@@ -71,34 +89,35 @@ func (f *source) add(s pyparse.Stmt, name pyparse.Token, container string, kind 
 		Name: text, Container: container, Kind: kind, Subkind: subkind, Signature: sig, DeclaredType: annotation,
 		Exported: f.exported(container, text), Language: "python", Path: f.path,
 		StartLine: start, EndLine: f.Line(s.End - 1), DocStartLine: doc,
-	}, name.Start})
+	}, name.Start()})
 }
 
 func (f *source) headLines(at int) (int, int) {
 	start := f.Line(at)
 	column := f.Column(at)
-	i := sort.Search(len(f.Comments), func(i int) bool { return f.Comments[i].End > at })
+	i := sort.Search(len(f.Comments), func(i int) bool { return f.Comments[i].End() > at })
 	for i > 0 {
 		c := f.Comments[i-1]
-		if f.Column(c.Start) != column || !srctext.StartsOwnLine(f.Source, c.Start) || !srctext.Blank(f.Source[c.End:at], 1) {
+		if f.Column(c.Start()) != column || !srctext.StartsOwnLine(f.Source, c.Start()) || !srctext.Blank(f.Source[c.End():at], 1) {
 			break
 		}
-		at = c.Start
+		at = c.Start()
 		i--
 	}
 	return start, f.Line(at)
 }
 
 func (f *source) render(ts []pyparse.Token) string {
-	tokens := make([]srctext.Token, 0, len(ts))
+	f.tokens = slices.Grow(f.tokens[:0], len(ts))
+	defer func() { clear(f.tokens) }()
 	for _, t := range ts {
-		text := f.Text(t)
-		if f.Multiline(t) {
-			text = "…"
+		text := "…"
+		if !f.Multiline(t) {
+			text = f.Text(t)
 		}
-		tokens = append(tokens, srctext.Token{Text: text, Start: t.Start, End: t.End})
+		f.tokens = append(f.tokens, srctext.Token{Text: text, Start: t.Start(), End: t.End()})
 	}
-	return srctext.Join(f.Source, tokens, "()[]")
+	return srctext.Join(f.Source, f.tokens, "()[]")
 }
 
 func (f *source) walk(b *pyparse.Block, container string) {
@@ -138,7 +157,7 @@ func (f *source) methodSubkind(s pyparse.Stmt) string {
 		if len(d) < 2 {
 			continue
 		}
-		switch string(f.Source[d[1].Start:d[len(d)-1].End]) {
+		switch string(f.Source[d[1].Start():d[len(d)-1].End()]) {
 		case "staticmethod":
 			return "staticmethod"
 		case "classmethod":
@@ -146,10 +165,10 @@ func (f *source) methodSubkind(s pyparse.Stmt) string {
 		case "property", "cached_property", "functools.cached_property":
 			return "property"
 		}
-		if len(d) > 3 && f.Text(d[len(d)-2]) == "." {
-			switch f.Text(d[len(d)-1]) {
-			case "setter", "getter", "deleter":
-				if d[len(d)-1].Kind == pyparse.Name {
+		if len(d) > 3 && f.TextIs(d[len(d)-2], ".") {
+			switch d := d[len(d)-1]; {
+			case f.TextIs(d, "setter"), f.TextIs(d, "getter"), f.TextIs(d, "deleter"):
+				if d.Kind == pyparse.Name {
 					return "property"
 				}
 			}
@@ -168,11 +187,11 @@ func (f *source) exported(container, name string) bool {
 func (f *source) loadAll() {
 	for _, s := range f.Root.Stmts {
 		a := s.Assignment
-		if !a.Add && (len(a.Targets) == 0 || a.Targets[0].Kind != pyparse.Identifier || f.Text(a.Targets[0].Tokens[0]) != "__all__" || len(a.Value.Tokens) == 0) {
+		if !a.Add && (len(a.Targets) == 0 || a.Targets[0].Kind != pyparse.Identifier || !f.TextIs(a.Targets[0].Tokens[0], "__all__") || len(a.Value.Tokens) == 0) {
 			continue
 		}
 		v := a.Value
-		if len(a.Targets) > 1 || v.Kind != pyparse.List && (v.Kind != pyparse.Tuple || len(v.Tokens) == 0 || f.Text(v.Tokens[0]) != "(" || f.Text(v.Tokens[len(v.Tokens)-1]) != ")") {
+		if len(a.Targets) > 1 || v.Kind != pyparse.List && (v.Kind != pyparse.Tuple || len(v.Tokens) == 0 || !f.TextIs(v.Tokens[0], "(") || !f.TextIs(v.Tokens[len(v.Tokens)-1], ")")) {
 			f.all = nil
 			return
 		}

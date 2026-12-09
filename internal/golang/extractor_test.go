@@ -2,6 +2,7 @@ package golang
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,6 +24,19 @@ func TestExtractorReuse(t *testing.T) {
 	}
 	if len(b) != 2 || b[0].Name != "B" || b[1].Name != "C" {
 		t.Errorf("b = %+v", b)
+	}
+}
+
+func TestExtractorReuseAfterSyntaxError(t *testing.T) {
+	ex := New()
+	if _, err := ex.Extract("broken.go", []byte("package broken\nfunc Before() {}\nfunc Broken(\n")); !errors.Is(err, definition.ErrSyntax) {
+		t.Fatalf("broken extract: err=%v", err)
+	}
+	src := []byte("package next\n// Second documents Second.\nfunc Second() {}\n")
+	got, err := ex.Extract("next.go", src)
+	want, wantErr := New().Extract("next.go", src)
+	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) || len(got) != 1 || got[0].Name != "Second" {
+		t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
 	}
 }
 
@@ -187,5 +201,27 @@ func TestUnclosedFunctionBody(t *testing.T) {
 				t.Errorf("definition = %+v, want func A() on lines 3-%d", d, tc.end)
 			}
 		})
+	}
+}
+
+func TestRetained(t *testing.T) {
+	definitiontest.Retained(t, "testdata/*.go", New())
+}
+
+func TestExtractorReuseAfterLargeFile(t *testing.T) {
+	ex := New()
+	large := []byte("package p\n/*" + strings.Repeat("x", definition.ScratchSourceLimit) + "*/\nfunc First() {}\n")
+	defs, err := ex.Extract("large.go", large)
+	if err != nil || len(defs) != 1 || defs[0].Name != "First" {
+		t.Fatalf("large extract: defs=%+v, err=%v", defs, err)
+	}
+	if cap(ex.comments) != 0 || cap(ex.entries) != 0 || cap(ex.tokens) != 0 || cap(ex.collapsed) != 0 {
+		t.Fatal("large extract retained scratch")
+	}
+	small := []byte("package p\nfunc Second() {}\n")
+	got, err := ex.Extract("small.go", small)
+	want, wantErr := New().Extract("small.go", small)
+	if err != nil || wantErr != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
 	}
 }

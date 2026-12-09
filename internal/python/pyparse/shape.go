@@ -29,11 +29,11 @@ type Assignment struct {
 	Add        bool
 }
 
-func (f *File) is(ts []Token, i int, s string) bool {
-	return i >= 0 && i < len(ts) && f.Text(ts[i]) == s
+func (f *parser) is(ts []Token, i int, s string) bool {
+	return i >= 0 && i < len(ts) && f.TextIs(ts[i], s)
 }
 
-func (f *File) groupEnd(ts []Token, start int) int {
+func (f *parser) groupEnd(ts []Token, start int) int {
 	depth := 0
 	for i := start; i < len(ts); i++ {
 		depth += f.delta(ts[i])
@@ -44,9 +44,9 @@ func (f *File) groupEnd(ts []Token, start int) int {
 	return -1
 }
 
-func (f *File) delta(t Token) int {
-	if t.Kind == Op && t.End-t.Start == 1 {
-		switch f.Source[t.Start] {
+func (f *parser) delta(t Token) int {
+	if t.Kind == Op && t.End()-t.Start() == 1 {
+		switch f.Source[t.Start()] {
 		case '(', '[', '{':
 			return 1
 		case ')', ']', '}':
@@ -56,19 +56,19 @@ func (f *File) delta(t Token) int {
 	return 0
 }
 
-func (f *File) separators(ts []Token, sep string, visit func(int) bool) {
+func (f *parser) separators(ts []Token, sep string, visit func(int) bool) {
 	depth, lambdas := 0, 0
 	for i, t := range ts {
 		if depth == 0 {
-			switch s := f.Text(t); {
-			case s == "lambda":
+			switch {
+			case f.TextIs(t, "lambda"):
 				if sep == "=" {
 					return
 				}
 				lambdas++
-			case s == ":" && lambdas > 0:
+			case f.TextIs(t, ":") && lambdas > 0:
 				lambdas--
-			case s == sep && (lambdas == 0 || sep == ";"):
+			case f.TextIs(t, sep) && (lambdas == 0 || sep == ";"):
 				if !visit(i) {
 					return
 				}
@@ -78,38 +78,45 @@ func (f *File) separators(ts []Token, sep string, visit func(int) bool) {
 	}
 }
 
-func (f *File) find(ts []Token, sep string) int {
+func (f *parser) find(ts []Token, sep string) int {
 	at := -1
 	f.separators(ts, sep, func(i int) bool { at = i; return false })
 	return at
 }
 
-func (f *File) split(ts []Token, sep string) [][]Token {
-	var out [][]Token
+func (f *parser) split(ts []Token, sep string) [][]Token {
+	from := len(f.parts)
 	start := 0
 	f.separators(ts, sep, func(i int) bool {
-		out = append(out, ts[start:i])
+		f.parts = append(f.parts, ts[start:i])
 		start = i + 1
 		return true
 	})
-	return append(out, ts[start:])
+	f.parts = append(f.parts, ts[start:])
+	return f.parts[from:len(f.parts):len(f.parts)]
 }
 
-func keyword(s string) bool {
-	switch s {
+func (f *parser) releaseParts(start int) {
+	clear(f.parts[start:])
+	f.parts = f.parts[:start]
+}
+
+func keyword(s []byte) bool {
+	switch string(s) {
 	case "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield":
 		return true
 	}
 	return false
 }
 
-func (f *File) identifier(t Token) bool { return t.Kind == Name && !keyword(f.Text(t)) }
+func (f *parser) identifier(t Token) bool { return t.Kind == Name && !keyword(f.tokenBytes(t)) }
 
-func (f *File) shape(ts []Token, depth int) Shape {
+func (f *parser) shape(ts []Token, depth int) Shape {
 	s := Shape{Tokens: ts}
 	if len(ts) == 0 || depth > 256 {
 		return s
 	}
+	defer f.releaseParts(len(f.parts))
 	if parts := f.split(ts, ","); len(parts) > 1 {
 		s.Kind = Tuple
 		s.Elements = f.elements(parts, depth)
@@ -117,7 +124,10 @@ func (f *File) shape(ts []Token, depth int) Shape {
 	}
 	if f.is(ts, 0, "*") {
 		s.Kind = Starred
-		s.Elements = []Shape{f.shape(ts[1:], depth+1)}
+		start := len(f.shapes.stack)
+		child := f.shape(ts[1:], depth+1)
+		f.shapes.stack = append(f.shapes.stack, child)
+		s.Elements = f.shapes.take(start)
 		return s
 	}
 	if len(ts) == 1 {
@@ -178,15 +188,16 @@ func (f *File) shape(ts []Token, depth int) Shape {
 	return s
 }
 
-func (f *File) elements(parts [][]Token, depth int) []Shape {
+func (f *parser) elements(parts [][]Token, depth int) []Shape {
 	if len(parts[len(parts)-1]) == 0 {
 		parts = parts[:len(parts)-1]
 	}
-	var shapes []Shape
+	start := len(f.shapes.stack)
 	for _, part := range parts {
-		shapes = append(shapes, f.shape(part, depth+1))
+		child := f.shape(part, depth+1)
+		f.shapes.stack = append(f.shapes.stack, child)
 	}
-	return shapes
+	return f.shapes.take(start)
 }
 
 func validTarget(s Shape, annotated bool) bool {
@@ -217,15 +228,16 @@ func validTarget(s Shape, annotated bool) bool {
 	return false
 }
 
-func (f *File) assignment(ts []Token) Assignment {
-	first := f.Text(ts[0])
-	switch first {
+func (f *parser) assignment(ts []Token) Assignment {
+	first := f.tokenBytes(ts[0])
+	switch string(first) {
 	case "True", "False", "None":
 	default:
 		if keyword(first) {
 			return Assignment{}
 		}
 	}
+	defer f.releaseParts(len(f.parts))
 	parts := f.split(ts, "=")
 	left := parts[0]
 	if len(parts) == 1 && f.is(ts, 0, "__all__") && f.is(ts, 1, "+=") {
@@ -244,12 +256,15 @@ func (f *File) assignment(ts []Token) Assignment {
 		a.Value = f.shape(parts[len(parts)-1], 0)
 		targets = parts[:len(parts)-1]
 	}
+	start := len(f.shapes.stack)
 	for i, part := range targets {
 		if i == 0 {
 			part = left
 		}
-		a.Targets = append(a.Targets, f.shape(part, 0))
+		target := f.shape(part, 0)
+		f.shapes.stack = append(f.shapes.stack, target)
 	}
+	a.Targets = f.shapes.take(start)
 	for _, target := range a.Targets {
 		if !validTarget(target, a.Annotation != nil) {
 			f.Malformed = true

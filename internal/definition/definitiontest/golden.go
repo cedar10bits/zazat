@@ -88,6 +88,46 @@ func Run(t *testing.T, pattern string, extractor func(path string) definition.Ex
 	}
 }
 
+// Retained compares fixtures after reusing the extractor and overwriting its input.
+func Retained(t *testing.T, pattern string, extractor definition.Extractor) {
+	t.Helper()
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no fixtures for %s: %v", pattern, err)
+	}
+	inputs := make([][]byte, len(files))
+	size := 0
+	for i, path := range files {
+		inputs[i], err = os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size = max(size, len(inputs[i]))
+	}
+	buf := make([]byte, size)
+	results := make([][]definition.Definition, len(files))
+	extractErrors := make([]error, len(files))
+	for i, path := range files {
+		src := buf[:copy(buf, inputs[i])]
+		results[i], extractErrors[i] = extractor.Extract(filepath.Base(path), src)
+		for j := range src {
+			src[j] = 0xff
+		}
+	}
+	for i, path := range files {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			if err := extractErrors[i]; err != nil {
+				t.Errorf("Extract: %v, want no error", err)
+			}
+			want, err := os.ReadFile(strings.TrimSuffix(path, filepath.Ext(path)) + ".jsonl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			Compare(t, Serialize(t, results[i]), string(want))
+		})
+	}
+}
+
 // Compare reports the first differing lines of two JSON Lines texts.
 func Compare(t *testing.T, got, want string) {
 	t.Helper()

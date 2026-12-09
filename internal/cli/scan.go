@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"github.com/cedar10bits/zazat/internal/definition"
-	"github.com/cedar10bits/zazat/internal/walk"
-	"maps"
+	"io"
 	"math"
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
-	"sync"
+	"strings"
+
+	"github.com/cedar10bits/zazat/internal/definition"
+	"github.com/cedar10bits/zazat/internal/walk"
 )
 
 type lineNotice struct {
@@ -32,23 +34,22 @@ type match struct {
 
 // result is a definition to print; matches is set only with --grep.
 type result struct {
-	definition.Definition
+	*definition.Definition
 	matches []match
 }
 
 type scanResult struct {
-	defs        []result
 	syntax      []string
 	minified    []string
 	notices     []lineNotice
 	rangeErrors []lineRangeError
 	errs        []error
-	sources     map[string][]byte
 	inMembers   []string
 	inExists    bool
 }
 
 type scanFile struct {
+	abs   string
 	path  string
 	lines []definition.LineRange
 }
@@ -139,116 +140,136 @@ func attribute(defs []definition.Definition, matches []match) []result {
 		}
 	}
 	var out []result
-	for i, d := range defs {
+	for i := range defs {
 		if byDef[i] != nil {
-			out = append(out, result{d, byDef[i]})
+			out = append(out, result{&defs[i], byDef[i]})
 		}
 	}
 	return out
 }
 
-// scan parses the plan's files on parallel workers and returns the matching
-// definitions in no particular order.
-func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanResult {
-	paths := make(chan scanFile, 64)
-	var walkErrs []error
-	go func() {
-		walkErrs = plan.Walk(opts.selected, filter, func(p string, lines []definition.LineRange) { paths <- scanFile{p, lines} })
-		close(paths)
-	}()
+func enumerate(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) ([]scanFile, []error) {
+	var files []scanFile
+	errs := plan.Walk(opts.selected, filter, func(abs string, lines []definition.LineRange) {
+		files = append(files, scanFile{abs, displayPath(cwd, abs), lines})
+	})
+	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
+	return files, errs
+}
 
+type scannedFile struct {
+	defs []result
+	src  []byte
+}
+
+// scan calls emit once per file with matching results, in display-path order.
+// The returned scanResult contains only scan metadata.
+func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter, emit func([]result, []byte)) scanResult {
+	files, walkErrs := enumerate(plan, cwd, opts, filter)
 	workers := runtime.GOMAXPROCS(0)
-	results := make([]scanResult, workers)
-	var wg sync.WaitGroup
-	for w := range workers {
-		wg.Add(1)
-		go func(res *scanResult) {
-			defer wg.Done()
-			extractors := map[*language]definition.Extractor{}
-			var lower []byte
-			for file := range paths {
-				abs := file.path
-				lang := languageFor(abs)
-				ex, ok := extractors[lang]
-				if !ok {
-					ex = lang.new()
-					extractors[lang] = ex
+	type workerState struct {
+		scanResult
+		extractors map[*language]definition.Extractor
+		lower      []byte
+		readBuffer []byte
+	}
+	states := make([]workerState, min(workers, len(files)))
+	const windowPerWorker = 64
+	ordered(len(files), workers, windowPerWorker*workers, func(worker, i int) scannedFile {
+		state := &states[worker]
+		res := &state.scanResult
+		if state.extractors == nil {
+			state.extractors = make(map[*language]definition.Extractor)
+		}
+		file := files[i]
+		abs := file.abs
+		lang := languageFor(abs)
+		ex, ok := state.extractors[lang]
+		if !ok {
+			ex = lang.new()
+			state.extractors[lang] = ex
+		}
+		path := file.path
+		src, err := readFile(abs, state.readBuffer)
+		if len(src) > definition.ScratchSourceLimit {
+			state.readBuffer = nil
+		} else if src != nil {
+			state.readBuffer = src[:0]
+		}
+		if err != nil {
+			res.errs = append(res.errs, err)
+			return scannedFile{}
+		}
+		if opts.prefilter != nil && file.lines == nil && !opts.prefilter.admits(src, &state.lower) {
+			return scannedFile{}
+		}
+		var matches []match
+		if opts.grep != nil {
+			matches = matchLines(opts.grep, src)
+			// Line-selected files are still parsed to report bad ranges and unenclosed lines.
+			if len(matches) == 0 && file.lines == nil {
+				return scannedFile{}
+			}
+		}
+		if !opts.includeMinified && lang.skipMinified && !plan.Explicit(abs) && minified(src) {
+			res.minified = append(res.minified, path)
+			return scannedFile{}
+		}
+		defs, err := ex.Extract(path, src)
+		switch {
+		case errors.Is(err, definition.ErrSyntax):
+			res.syntax = append(res.syntax, path)
+		case err != nil:
+			res.errs = append(res.errs, fmt.Errorf("%s: %w", path, err))
+			return scannedFile{}
+		}
+		if opts.in != "" {
+			for _, d := range defs {
+				if d.Container == opts.in || (d.Kind == definition.Type && d.QualifiedName() == opts.in) {
+					res.inExists = true
 				}
-				path := displayPath(cwd, abs)
-				src, err := os.ReadFile(abs)
-				if err != nil {
-					res.errs = append(res.errs, err)
-					continue
-				}
-				if opts.prefilter != nil && file.lines == nil && !opts.prefilter.admits(src, &lower) {
-					continue
-				}
-				var matches []match
-				if opts.grep != nil {
-					matches = matchLines(opts.grep, src)
-					// Line-selected files are still parsed to report bad ranges and unenclosed lines.
-					if len(matches) == 0 && file.lines == nil {
-						continue
-					}
-				}
-				if !opts.includeMinified && lang.skipMinified && !plan.Explicit(abs) && minified(src) {
-					res.minified = append(res.minified, path)
-					continue
-				}
-				defs, err := ex.Extract(path, src)
-				switch {
-				case errors.Is(err, definition.ErrSyntax):
-					res.syntax = append(res.syntax, path)
-				case err != nil:
-					res.errs = append(res.errs, fmt.Errorf("%s: %w", path, err))
-					continue
-				}
-				if opts.in != "" {
-					for _, d := range defs {
-						if d.Container == opts.in || (d.Kind == definition.Type && d.QualifiedName() == opts.in) {
-							res.inExists = true
-						}
-						if d.Name == opts.in && d.Container != "" {
-							res.inMembers = append(res.inMembers, d.Container)
-						}
-					}
-				}
-				var filtered []definition.Definition
-				for _, d := range defs {
-					if opts.match(d) {
-						filtered = append(filtered, d)
-					}
-				}
-				if file.lines != nil {
-					selected, notices, rangeErrors := selectEnclosing(filtered, file.lines, path, src)
-					filtered = selected
-					res.notices = append(res.notices, notices...)
-					res.rangeErrors = append(res.rangeErrors, rangeErrors...)
-				}
-				if opts.grep != nil {
-					res.defs = append(res.defs, attribute(filtered, matches)...)
-				} else {
-					for _, d := range filtered {
-						res.defs = append(res.defs, result{Definition: d})
-					}
-				}
-				if opts.body && len(filtered) > 0 {
-					if res.sources == nil {
-						res.sources = make(map[string][]byte)
-					}
-					res.sources[path] = src
+				if d.Name == opts.in && d.Container != "" {
+					res.inMembers = append(res.inMembers, strings.Clone(d.Container))
 				}
 			}
-		}(&results[w])
-	}
-	wg.Wait()
+		}
+		filtered := defs[:0]
+		for _, d := range defs {
+			if opts.match(d) {
+				filtered = append(filtered, d)
+			}
+		}
+		if file.lines != nil {
+			selected, notices, rangeErrors := selectEnclosing(filtered, file.lines, path, src)
+			filtered = selected
+			res.notices = append(res.notices, notices...)
+			res.rangeErrors = append(res.rangeErrors, rangeErrors...)
+		}
+		var out []result
+		if opts.grep != nil {
+			out = attribute(filtered, matches)
+		} else if len(filtered) > 0 {
+			out = make([]result, len(filtered))
+			for i := range filtered {
+				out[i] = result{Definition: &filtered[i]}
+			}
+		}
+		sortResults(out)
+		if opts.body && len(out) > 0 {
+			src = bytes.Clone(src)
+		} else {
+			src = nil
+		}
+		return scannedFile{out, src}
+	}, func(file scannedFile) {
+		if len(file.defs) != 0 {
+			emit(file.defs, file.src)
+		}
+	})
 
 	var all scanResult
-	if opts.body {
-		all.sources = make(map[string][]byte)
-	}
-	for _, r := range results {
-		all.defs = append(all.defs, r.defs...)
+	for _, state := range states {
+		r := state.scanResult
 		all.syntax = append(all.syntax, r.syntax...)
 		all.minified = append(all.minified, r.minified...)
 		all.notices = append(all.notices, r.notices...)
@@ -256,7 +277,6 @@ func scan(plan *walk.Plan, cwd string, opts *options, filter walk.Filter) scanRe
 		all.errs = append(all.errs, r.errs...)
 		all.inMembers = append(all.inMembers, r.inMembers...)
 		all.inExists = all.inExists || r.inExists
-		maps.Copy(all.sources, r.sources)
 	}
 	all.errs = append(all.errs, walkErrs...)
 	return all
@@ -269,4 +289,37 @@ func sortResults(defs []result) {
 		}
 		return defs[i].StartLine < defs[j].StartLine
 	})
+}
+
+func readFile(name string, buf []byte) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var statSize int64
+	if info, err := f.Stat(); err == nil {
+		statSize = info.Size()
+	}
+	var size int
+	if int64(int(statSize)) == statSize {
+		size = int(statSize)
+	}
+	const minBuf = 512
+	data := slices.Grow(buf[:0], max(size+1, minBuf))
+	for {
+		n, err := f.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err == io.EOF {
+			return data, nil
+		}
+		if err != nil {
+			return data, err
+		}
+		remaining := cap(data) - len(data)
+		if remaining == 0 || statSize == 0 && remaining < minBuf {
+			data = slices.Grow(data, minBuf)
+		}
+	}
 }

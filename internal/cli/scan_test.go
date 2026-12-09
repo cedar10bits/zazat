@@ -1,6 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -85,4 +90,61 @@ func TestMinifiedAfterSourceFilters(t *testing.T) {
 	if code != 1 || stdout != "" || stderr != want {
 		t.Errorf("code=%d stdout=%q stderr=%q, want notice %q", code, stdout, stderr, want)
 	}
+}
+
+func TestScanEmptyResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		args      []string
+	}{
+		{"nil definitions", "package p\n", nil},
+		{"no matches", "package p\nfunc F() {}\n", []string{"--kind", "type"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := project(t, map[string]string{"x.go": tc.src})
+			stdout, stderr, code := run(t, root, tc.args...)
+			if code != 1 || stdout != "" || stderr != "" {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestReadFile(t *testing.T) {
+	root := project(t, map[string]string{"full": strings.Repeat("content", 1024), "empty": ""})
+	buf := make([]byte, 0, 3)
+	for _, name := range []string{"full", "empty", "missing", "."} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(root, name)
+			want, wantErr := os.ReadFile(path)
+			got, err := readFile(path, buf)
+			if !bytes.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+				t.Errorf("readFile returned %d bytes with %v; os.ReadFile returned %d bytes with %v", len(got), err, len(want), wantErr)
+			}
+			if got != nil {
+				buf = got[:0]
+			}
+		})
+	}
+}
+
+func TestBodyWithReusedReadBuffer(t *testing.T) {
+	previous := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	files := make(map[string]string)
+	var want strings.Builder
+	for i := range 200 {
+		if i > 0 {
+			want.WriteByte('\n')
+		}
+		path := fmt.Sprintf("f%03d.go", i)
+		body := fmt.Sprintf("func F() { println(%d) }\n", i)
+		files[path] = "package p\n" + body
+		fmt.Fprintf(&want, "%s:2-2  func F()\n%s", path, body)
+	}
+	got, stderr, code := run(t, project(t, files), "--body", "--no-limit")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, got, lines(want.String())...)
 }

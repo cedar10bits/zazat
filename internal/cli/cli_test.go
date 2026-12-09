@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -91,7 +92,7 @@ func TestOutputFormatAndOrder(t *testing.T) {
 	)
 }
 
-func TestFormatLine(t *testing.T) {
+func TestAppendLine(t *testing.T) {
 	d := definition.Definition{Path: "u.py", StartLine: 3, EndLine: 5, Kind: definition.Method, Name: "run", Container: "Outer.Inner", Signature: "def run(self)"}
 	for _, tc := range []struct {
 		name   string
@@ -105,13 +106,13 @@ func TestFormatLine(t *testing.T) {
 		{"both", lineFormat{long: true, noSignature: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := formatLine(d, tc.format); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
+			if got := string(appendLine([]byte("prefix "), &d, tc.format)); got != "prefix "+tc.want+"\n" {
+				t.Errorf("got %q, want %q", got, "prefix "+tc.want+"\n")
 			}
 		})
 	}
 	d.Container = ""
-	if got := formatLine(d, lineFormat{}); got != "u.py:3-5  def run(self)" {
+	if got := string(appendLine(nil, &d, lineFormat{})); got != "u.py:3-5  def run(self)\n" {
 		t.Errorf("got %q", got)
 	}
 }
@@ -1035,5 +1036,109 @@ func TestVersion(t *testing.T) {
 	out, errout, code = run(t, root, "--version")
 	if code != 0 || errout != "" || !strings.HasPrefix(out, "zazat ") || len(lines(out)) != 1 || !strings.HasSuffix(out, "\n") {
 		t.Fatal(out, errout, code)
+	}
+}
+
+func TestScanDisplayOrder(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.go":   "package p\nfunc A() {}\n",
+		"a/x.go": "package p\nfunc X() {}\n",
+		"b.go":   "package p\nfunc B() {}\nfunc C() {}\n",
+		"z.go":   "package p\nfunc Z() {}\n",
+	})
+	out, stderr, code := run(t, root, "b.go:3", "b.go:2", ".", "a")
+	want := "a.go:2-2  func A()\na/x.go:2-2  func X()\nb.go:2-2  func B()\nb.go:3-3  func C()\nz.go:2-2  func Z()\n"
+	if out != want || stderr != "" || code != 0 {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, stderr)
+	}
+}
+
+func TestBodyBudgetAcrossFiles(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.go": "package p\nfunc A() {\n" + strings.Repeat("\n", defaultBodyLimit-2) + "}\n",
+		"b.go": "package p\nfunc B() {}\n",
+	})
+	out, stderr, code := run(t, root, "--numbered-body")
+	if code != 0 || !strings.Contains(stderr, "bodies cut at 1000 lines; 1 definitions") ||
+		strings.Count(out, "\t") != defaultBodyLimit || !strings.HasSuffix(out, "1001\t}\n\nb.go:2-2  func B()\n") {
+		t.Fatalf("code=%d, numbered lines=%d, output ends with %q, stderr=%q",
+			code, strings.Count(out, "\t"), out[max(0, len(out)-60):], stderr)
+	}
+}
+
+func TestGrepBudgetAcrossFiles(t *testing.T) {
+	var source strings.Builder
+	source.WriteString("package p\n")
+	for i := range defaultBodyLimit / defaultMatchLimit {
+		fmt.Fprintf(&source, "func F%d() {\n%s}\n", i, strings.Repeat("// hit\n", defaultMatchLimit))
+	}
+	root := project(t, map[string]string{
+		"a.go": source.String(),
+		"b.go": "package p\nfunc B() {\n// hit\n}\n",
+	})
+	out, stderr, code := run(t, root, "--grep", "hit", "--limit", "101")
+	if code != 0 || !strings.Contains(stderr, "matching lines cut at 1000 lines; 1 definitions") ||
+		strings.Count(out, "\t// hit\n") != defaultBodyLimit || !strings.HasSuffix(out, "b.go:2-4  func B()\n") {
+		t.Fatalf("code=%d, matching lines=%d, output ends with %q, stderr=%q",
+			code, strings.Count(out, "\t// hit\n"), out[max(0, len(out)-60):], stderr)
+	}
+}
+
+func TestAmbiguityPastLimit(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.py": "class A:\n    def run(self): pass\n    def reset(self): pass\n",
+		"b.py": "class B:\n    def run(self): pass\n    def reset(self): pass\n",
+		"c.py": "class C:\n    def run(self): pass\n",
+	})
+	out, stderr, code := run(t, root, "--name", "^run$", "--limit", "1")
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(stderr, "showing 1 of 3 definitions") ||
+		!strings.Contains(stderr, "run is defined in 3 containers: A, B, C") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, stderr)
+	}
+	out, stderr, code = run(t, root, "--name", "^(run|reset)$", "--limit", "1")
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(stderr, "showing 1 of 5 definitions") ||
+		strings.Contains(stderr, "is defined in") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, stderr)
+	}
+}
+
+func TestScanDeterminism(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.go":   "package p\nfunc A() { /* hit */ }\n",
+		"a/x.go": "package p\nfunc X() { /* hit */ }\n",
+		"b.go":   "package p\nfunc B() { /* hit */ }\nfunc C() { /* hit */ }\n",
+		"z.go":   "package p\nfunc Z() { /* hit */ }\n",
+	})
+	original := runtime.GOMAXPROCS(0)
+	t.Cleanup(func() { runtime.GOMAXPROCS(original) })
+	for _, mode := range [][]string{{"--body"}, {"--grep", "hit"}, {"--json", "--body"}, {"--json", "--grep", "hit"}} {
+		t.Run(strings.Join(mode, " "), func(t *testing.T) {
+			args := append([]string{"b.go:3", ".", "--limit", "2"}, mode...)
+			runtime.GOMAXPROCS(1)
+			wantOut, wantErr, wantCode := run(t, root, args...)
+			runtime.GOMAXPROCS(original)
+			out, stderr, code := run(t, root, args...)
+			if out != wantOut || stderr != wantErr || code != wantCode {
+				t.Fatalf("code=%d stdout=%q stderr=%q, want code=%d stdout=%q stderr=%q", code, out, stderr, wantCode, wantOut, wantErr)
+			}
+		})
+	}
+}
+
+func TestScanWriteErrorSuppressesNotices(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.go": "package p\nfunc A() {}\nfunc B() {}\n",
+	})
+	out, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	code := Run([]string{"--limit", "1"}, root, out, &stderr)
+	if code != 2 || !strings.HasPrefix(stderr.String(), "zazat: write: ") || strings.Count(stderr.String(), "\n") != 1 {
+		t.Fatalf("code=%d stderr=%q", code, stderr.String())
 	}
 }

@@ -12,10 +12,10 @@ type Token struct {
 }
 
 // Join implements the line-break rules of J23. brackets lists open/close
-// pairs, such as "()[]".
+// pairs, such as "()[]". Join may overwrite toks.
 func Join(src []byte, toks []Token, brackets string) string {
 	brackets = brackets[:len(brackets)/2*2]
-	kept := make([]Token, 0, len(toks))
+	kept := toks[:0]
 	for _, t := range toks {
 		if hasBracket(brackets, t.Text, 1) && len(kept) > 0 {
 			if last := kept[len(kept)-1]; last.Text == "," && bytes.IndexByte(src[last.End:t.Start], '\n') >= 0 {
@@ -24,20 +24,27 @@ func Join(src []byte, toks []Token, brackets string) string {
 		}
 		kept = append(kept, t)
 	}
-	var b strings.Builder
+	var size int
 	for i, t := range kept {
-		if i > 0 {
-			prev := kept[i-1]
-			if gap := src[prev.End:t.Start]; len(gap) > 0 {
-				newline := bytes.IndexByte(gap, '\n') >= 0
-				if !newline || !(hasBracket(brackets, prev.Text, 0) || hasBracket(brackets, t.Text, 1)) {
-					b.WriteByte(' ')
-				}
-			}
+		size += len(t.Text)
+		if i > 0 && joinSpace(src, kept[i-1], t, brackets) {
+			size++
+		}
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for i, t := range kept {
+		if i > 0 && joinSpace(src, kept[i-1], t, brackets) {
+			b.WriteByte(' ')
 		}
 		b.WriteString(t.Text)
 	}
 	return b.String()
+}
+
+func joinSpace(src []byte, prev, next Token, brackets string) bool {
+	gap := src[prev.End:next.Start]
+	return len(gap) > 0 && (!(hasBracket(brackets, prev.Text, 0) || hasBracket(brackets, next.Text, 1)) || bytes.IndexByte(gap, '\n') < 0)
 }
 
 func hasBracket(brackets, text string, offset int) bool {

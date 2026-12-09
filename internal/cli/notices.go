@@ -24,30 +24,63 @@ func joinMore(items []string) string {
 	return fmt.Sprintf("%s (+%d more)", strings.Join(items[:shown], ", "), len(items)-shown)
 }
 
-func ambiguityNotice(defs []result, opts *options) string {
-	if opts.name == nil || opts.in != "" || opts.qualified != nil {
-		return ""
+type namedContainers struct {
+	name       string
+	containers map[string]struct{}
+}
+
+type ambiguityTracker struct {
+	byName    map[string]namedContainers
+	ambiguous namedContainers
+}
+
+func newAmbiguityTracker(opts *options) ambiguityTracker {
+	var tracker ambiguityTracker
+	if opts.name != nil && opts.in == "" && opts.qualified == nil {
+		tracker.byName = make(map[string]namedContainers)
 	}
-	containers := map[string][]string{}
+	return tracker
+}
+
+func (a *ambiguityTracker) add(defs []result) {
+	if a.byName == nil {
+		return
+	}
 	for _, d := range defs {
-		if d.Container != "" {
-			containers[d.Name] = append(containers[d.Name], d.Container)
+		if d.Container == "" {
+			continue
 		}
-	}
-	var name string
-	var found []string
-	for n, c := range containers {
-		if c = sortedUnique(c); len(c) >= 2 {
-			if found != nil {
-				return ""
+		entry, ok := a.byName[d.Name]
+		if !ok {
+			entry = namedContainers{strings.Clone(d.Name), make(map[string]struct{})}
+			a.byName[entry.name] = entry
+		}
+		if _, exists := entry.containers[d.Container]; exists {
+			continue
+		}
+		entry.containers[strings.Clone(d.Container)] = struct{}{}
+		if len(entry.containers) == 2 {
+			if a.ambiguous.containers != nil {
+				a.byName = nil
+				a.ambiguous = namedContainers{}
+				return
 			}
-			name, found = n, c
+			a.ambiguous = entry
 		}
 	}
-	if found == nil {
+}
+
+func (a *ambiguityTracker) notice() string {
+	containers := a.ambiguous.containers
+	if containers == nil {
 		return ""
 	}
-	return fmt.Sprintf("zazat: %s is defined in %d containers: %s; add --in TYPE to pick one", name, len(found), joinMore(found))
+	found := make([]string, 0, len(containers))
+	for container := range containers {
+		found = append(found, container)
+	}
+	sort.Strings(found)
+	return fmt.Sprintf("zazat: %s is defined in %d containers: %s; add --in TYPE to pick one", a.ambiguous.name, len(found), joinMore(found))
 }
 
 type outcome struct {

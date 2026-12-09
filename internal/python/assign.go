@@ -88,7 +88,7 @@ func (f *source) bind(t, v pyparse.Shape, instance bool, emit func(pyparse.Token
 			emit(t.Tokens[0], v)
 		}
 	case pyparse.Attribute:
-		if instance && len(t.Tokens) == 3 && f.Text(t.Tokens[0]) == "self" {
+		if instance && len(t.Tokens) == 3 && f.TextIs(t.Tokens[0], "self") {
 			emit(t.Tokens[2], v)
 		}
 	case pyparse.Starred:
@@ -127,12 +127,9 @@ func (f *source) literal(v pyparse.Shape) bool {
 		if v.Kind == pyparse.StringValue {
 			return !t[0].Interp && !f.Multiline(t[0])
 		}
-		switch f.Text(t[0]) {
-		case "True", "False", "None":
-			return true
-		}
+		return f.TextIs(t[0], "True") || f.TextIs(t[0], "False") || f.TextIs(t[0], "None")
 	}
-	return len(t) == 2 && t[1].Kind == pyparse.Number && (f.Text(t[0]) == "+" || f.Text(t[0]) == "-")
+	return len(t) == 2 && t[1].Kind == pyparse.Number && (f.TextIs(t[0], "+") || f.TextIs(t[0], "-"))
 }
 func constantName(name string) bool {
 	upper := false

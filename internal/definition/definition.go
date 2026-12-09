@@ -74,9 +74,14 @@ func (d Definition) QualifiedName() string {
 // ErrSyntax reports syntax errors. The returned definitions may be incomplete.
 var ErrSyntax = errors.New("syntax errors")
 
+// ScratchSourceLimit is the maximum input size in bytes for retaining scratch after use.
+const ScratchSourceLimit = 1 << 20
+
 // Extractor returns the definitions of one file, ordered by StartLine and then
 // by the position of the name. A syntax-error file yields its recovered
-// definitions together with ErrSyntax.
+// definitions together with ErrSyntax. The caller owns the returned slice and
+// may modify it. Definitions remain valid after subsequent calls and changes
+// to src. Calls on a single Extractor must not overlap.
 type Extractor interface {
 	Extract(path string, src []byte) ([]Definition, error)
 }
