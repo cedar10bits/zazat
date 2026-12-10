@@ -62,6 +62,9 @@ type Plan struct {
 // Explicit reports whether abs is the cleaned absolute path of a file named in PATH.
 func (p *Plan) Explicit(abs string) bool { return p.explicit[abs] }
 
+// SingleFile reports whether the plan has exactly one file root.
+func (p *Plan) SingleFile() bool { return len(p.roots) == 1 && !p.roots[0].isDir }
+
 // Prepare validates every PATH (defaulting to ".") before any file is read.
 // cwd must be an absolute path.
 // supported reports whether a file has a handled extension; it applies to

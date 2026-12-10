@@ -123,20 +123,20 @@ func (s *source) add(name *ast.Ident, r sourceRange, kind definition.Kind, subki
 	// Use physical positions to ignore //line directives.
 	start := s.file.PositionFor(r.start, false)
 	s.entries = append(s.entries, entry{
-		namePos:              name.Pos(),
-		Kind:                 kind,
-		Subkind:              subkind,
-		Name:                 name.Name,
-		Container:            container,
-		ContainerInSignature: subkind == "method",
-		Signature:            sig,
-		DeclaredType:         typ,
-		Exported:             name.IsExported(),
-		Language:             "go",
-		Path:                 s.path,
-		StartLine:            start.Line,
-		EndLine:              s.file.PositionFor(r.end-1, false).Line,
-		DocStartLine:         s.docStart(r.start, start),
+		namePos:          name.Pos(),
+		Kind:             kind,
+		Subkind:          subkind,
+		Name:             name.Name,
+		Container:        container,
+		ContainerImplied: subkind == "method",
+		Signature:        sig,
+		DeclaredType:     typ,
+		Exported:         name.IsExported(),
+		Language:         "go",
+		Path:             s.path,
+		StartLine:        start.Line,
+		EndLine:          s.file.PositionFor(r.end-1, false).Line,
+		DocStartLine:     s.docStart(r.start, start),
 	})
 }
 

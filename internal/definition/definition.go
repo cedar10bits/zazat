@@ -48,15 +48,16 @@ type Definition struct {
 	Subkind   string
 	Name      string
 	Container string
-	// ContainerInSignature reports whether Signature identifies Container.
-	ContainerInSignature bool
-	Signature            string
-	DeclaredType         string
-	Exported             bool
-	Language             string
-	Path                 string
-	StartLine            int
-	EndLine              int
+	// ContainerImplied reports that text output need not show Container because
+	// Signature or the file's structure identifies it; JSON and filtering are unaffected.
+	ContainerImplied bool
+	Signature        string
+	DeclaredType     string
+	Exported         bool
+	Language         string
+	Path             string
+	StartLine        int
+	EndLine          int
 	// DocStartLine is StartLine extended back over the leading doc comment, if any.
 	DocStartLine int
 	// Docstrings are 1-based inclusive ranges within the definition after StartLine,

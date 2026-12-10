@@ -79,16 +79,16 @@ func TestOutputFormatAndOrder(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 	expectLines(t, stdout,
-		"a/b.go:3-3  func B()",
-		"a/z.go:2-2  func Z()",
+		"a/b.go:3  func B()",
+		"a/z.go:2  func Z()",
 		"user.go:3-6  type User struct",
-		"user.go:8-8  type Admin struct",
-		"user.go:10-10  func NewUser() *User",
-		"user.go:12-12  func (u *User) Rename(n string) error",
-		"user.go:14-14  func (u User) id() int",
-		"user.go:16-16  func (a *Admin) Rename(n string) error",
-		"user.go:18-18  const MaxUsers = 10",
-		"user.go:20-20  var registry map[string]User",
+		"user.go:8  type Admin struct",
+		"user.go:10  func NewUser() *User",
+		"user.go:12  func (u *User) Rename(n string) error",
+		"user.go:14  func (u User) id() int",
+		"user.go:16  func (a *Admin) Rename(n string) error",
+		"user.go:18  const MaxUsers = 10",
+		"user.go:20  var registry map[string]User",
 	)
 }
 
@@ -100,6 +100,7 @@ func TestAppendLine(t *testing.T) {
 		want   string
 	}{
 		{"default", lineFormat{}, "u.py:3-5  [Outer.Inner] def run(self)"},
+		{"omit path", lineFormat{omitPath: true}, "3-5  [Outer.Inner] def run(self)"},
 		{"known", lineFormat{containerKnown: true}, "u.py:3-5  def run(self)"},
 		{"long", lineFormat{long: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run  def run(self)"},
 		{"no signature", lineFormat{noSignature: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run"},
@@ -111,9 +112,56 @@ func TestAppendLine(t *testing.T) {
 			}
 		})
 	}
+	d.StartLine, d.DocStartLine, d.EndLine = 5, 3, 5
+	for _, tc := range []struct {
+		format lineFormat
+		want   string
+	}{
+		{lineFormat{}, "u.py:5  [Outer.Inner] def run(self)\n"},
+		{lineFormat{omitPath: true}, "5  [Outer.Inner] def run(self)\n"},
+		{lineFormat{doc: true, omitPath: true}, "3-5  [Outer.Inner] def run(self)\n"},
+	} {
+		if got := string(appendLine(nil, &d, tc.format)); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+	d.StartLine, d.EndLine = 3, 5
 	d.Container = ""
 	if got := string(appendLine(nil, &d, lineFormat{})); got != "u.py:3-5  def run(self)\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestLocationFormatting(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\n// Doc.\nfunc A() {}\n", "b.go": "package p\nfunc B() {}\n"})
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"file", []string{"a.go"}, "3  func A()\n"},
+		{"line", []string{"a.go:3"}, "3  func A()\n"},
+		{"doc", []string{"a.go", "--doc"}, "2-3  func A()\n"},
+		{"directory", []string{"."}, "a.go:3  func A()\nb.go:2  func B()\n"},
+		{"two files", []string{"a.go", "b.go"}, "a.go:3  func A()\nb.go:2  func B()\n"},
+		{"duplicate arguments", []string{"a.go", "a.go"}, "a.go:3  func A()\n"},
+		{"body", []string{"a.go", "--body"}, "3  func A()\nfunc A() {}\n"},
+		{"numbered body", []string{"a.go", "--numbered-body"}, "3  func A()\n3\tfunc A() {}\n"},
+		{"grep", []string{"a.go", "--grep", "func"}, "3  func A()\n3\tfunc A() {}\n"},
+		{"long", []string{"a.go", "--long"}, "3  function  A  func A()\n"},
+		{"no signature", []string{"a.go", "--no-signature"}, "3  function  A\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, stderr, code := run(t, root, tc.args...)
+			if code != 0 || stderr != "" || out != tc.want {
+				t.Fatalf("code=%d stderr=%q output=%q, want %q", code, stderr, out, tc.want)
+			}
+		})
+	}
+	file, _, code := run(t, root, "a.go", "--json")
+	dir, _, dirCode := run(t, root, ".", "--json", "--name", "^A$")
+	if code != 0 || dirCode != 0 || file != dir || !strings.Contains(file, `"path":"a.go"`) {
+		t.Fatalf("file JSON=%q directory JSON=%q", file, dir)
 	}
 }
 
@@ -128,17 +176,17 @@ func TestOutputModes(t *testing.T) {
 		args, want []string
 	}{
 		{"default", []string{"-k", "type,method,function,field,constant"}, []string{
-			"a.go:2-2  type Reader interface", "a.go:2-2  [Reader] Read(p []byte) (int, error)", "a.go:3-3  func helper()",
-			"b.py:1-3  class Outer", "b.py:2-3  [Outer] class Inner", "b.py:3-3  [Outer.Inner] def run(self)",
-			"c.ts:1-3  class User", "c.ts:2-2  [User] constructor(public id: number)", "c.ts:2-2  [User] public id: number", "c.ts:4-4  enum Color", "c.ts:4-4  [Color] Green = 2",
+			"a.go:2  type Reader interface", "a.go:2  Read(p []byte) (int, error)", "a.go:3  func helper()",
+			"b.py:1-3  class Outer", "b.py:2-3  class Inner", "b.py:3  def run(self)",
+			"c.ts:1-3  class User", "c.ts:2  constructor(public id: number)", "c.ts:2  public id: number", "c.ts:4  enum Color", "c.ts:4  Green = 2",
 		}},
-		{"long", []string{"--long", "--in", "Outer.Inner"}, []string{"b.py:3-3  method  Outer.Inner.run  def run(self)"}},
-		{"no signature", []string{"--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3-3  method  Outer.Inner.run"}},
-		{"both", []string{"--long", "--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3-3  method  Outer.Inner.run"}},
-		{"filtered default", []string{"--in", "Outer.Inner"}, []string{"b.py:3-3  def run(self)"}},
-		{"qualified retains container", []string{"-Q", `^Outer\.Inner\.`}, []string{"b.py:3-3  [Outer.Inner] def run(self)"}},
-		{"field filtered", []string{"--in", "User", "-k", "field"}, []string{"c.ts:2-2  public id: number"}},
-		{"interface filtered", []string{"--in", "Reader"}, []string{"a.go:2-2  Read(p []byte) (int, error)"}},
+		{"long", []string{"--long", "--in", "Outer.Inner"}, []string{"b.py:3  method  Outer.Inner.run  def run(self)"}},
+		{"no signature", []string{"--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3  method  Outer.Inner.run"}},
+		{"both", []string{"--long", "--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3  method  Outer.Inner.run"}},
+		{"filtered default", []string{"--in", "Outer.Inner"}, []string{"b.py:3  def run(self)"}},
+		{"qualified retains container", []string{"-Q", `^Outer\.Inner\.`}, []string{"b.py:3  [Outer.Inner] def run(self)"}},
+		{"field filtered", []string{"--in", "User", "-k", "field"}, []string{"c.ts:2  public id: number"}},
+		{"interface filtered", []string{"--in", "Reader"}, []string{"a.go:2  Read(p []byte) (int, error)"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err, code := run(t, root, tc.args...)
@@ -185,7 +233,7 @@ func TestBodyNestedAndSharedRanges(t *testing.T) {
 	}{
 		{[]string{"-k", "type,field"}, []string{
 			"a.go:3-6  type T struct", "type T struct {", "\t// Field doc.", "\tF, G int", "}",
-			"", "a.go:5-5  [T] F int", "", "a.go:5-5  [T] G int",
+			"", "a.go:5  F int", "", "a.go:5  G int",
 		}},
 		{[]string{"--in", "T", "--doc"}, []string{
 			"a.go:4-5  F int", "\t// Field doc.", "\tF, G int", "", "a.go:4-5  G int",
@@ -206,7 +254,7 @@ func TestBodyCRLFOutsideWorkingDirectory(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, filepath.ToSlash(path)+":2-4  func A()", "// Doc.", "func A() {", "}")
+	expectLines(t, out, "2-4  func A()", "// Doc.", "func A() {", "}")
 }
 
 func TestBodyLongSourceLine(t *testing.T) {
@@ -230,7 +278,7 @@ func TestBodyLimit(t *testing.T) {
 	const notice = "zazat: bodies cut at 1000 lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n"
 	t.Run("unnumbered cut", func(t *testing.T) {
 		out, stderr, code := run(t, root, "large.go", "--body")
-		want := "large.go:2-1002  func Large()\nfunc Large() {\n" + strings.Repeat("\n", 999) + "\nlarge.go:1003-1003  func Tail()\n"
+		want := "2-1002  func Large()\nfunc Large() {\n" + strings.Repeat("\n", 999) + "\n1003  func Tail()\n"
 		if code != 0 || stderr != fmt.Sprintf(notice, 2) || out != want {
 			t.Errorf("code=%d stderr=%q, output matches=%t", code, stderr, out == want)
 		}
@@ -242,11 +290,11 @@ func TestBodyLimit(t *testing.T) {
 		ending, notice string
 	}{
 		{"exact", []string{"exact.go"}, 1000, "\n1001\t}\n", ""},
-		{"cut", []string{"large.go"}, 1000, "\n1001\t\n\nlarge.go:1003-1003  func Tail()\n", fmt.Sprintf(notice, 2)},
+		{"cut", []string{"large.go"}, 1000, "\n1001\t\n\n1003  func Tail()\n", fmt.Sprintf(notice, 2)},
 		{"nested cut", []string{"nested.go", "-k", "type,field", "--no-signature"}, 1000,
-			"\n1001\t    X int\n\nnested.go:3-3  field  Nested.Inside\n\nnested.go:1000-1002  field  Nested.Across\n\nnested.go:1003-1003  field  Nested.After\n",
+			"\n1001\t    X int\n\n3  field  Nested.Inside\n\n1000-1002  field  Nested.Across\n\n1003  field  Nested.After\n",
 			fmt.Sprintf(notice, 3)},
-		{"unlimited", []string{"large.go", "--no-limit"}, 1002, "\n1002\t}\n\nlarge.go:1003-1003  func Tail()\n1003\tfunc Tail() {}\n", ""},
+		{"unlimited", []string{"large.go", "--no-limit"}, 1002, "\n1002\t}\n\n1003  func Tail()\n1003\tfunc Tail() {}\n", ""},
 		{"definition limit", []string{"large.go", "--limit", "1", "-k", "function"}, 1000, "\n1001\t\n",
 			"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit\n" + fmt.Sprintf(notice, 1)},
 	} {
@@ -268,9 +316,9 @@ func TestGoContainerOutput(t *testing.T) {
 		name       string
 		args, want []string
 	}{
-		{"interface", []string{"-k", "method"}, []string{"a.go:2-2  [Reader] Read()", "a.go:4-4  func (u User) Run()"}},
-		{"field", []string{"-k", "field"}, []string{"a.go:3-3  [User] Name string"}},
-		{"method filtered", []string{"-k", "method", "--in", "User"}, []string{"a.go:4-4  func (u User) Run()"}},
+		{"interface", []string{"-k", "method"}, []string{"a.go:2  [Reader] Read()", "a.go:4  func (u User) Run()"}},
+		{"field", []string{"-k", "field"}, []string{"a.go:3  [User] Name string"}},
+		{"method filtered", []string{"-k", "method", "--in", "User"}, []string{"a.go:4  func (u User) Run()"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err, code := run(t, root, tc.args...)
@@ -289,17 +337,17 @@ func TestFilters(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"kind repeated", []string{"-k", "constant", "-k", "variable"}, []string{"user.go:18-18  constant  MaxUsers", "user.go:20-20  variable  registry"}},
-		{"kind comma", []string{"--kind", "constant,variable"}, []string{"user.go:18-18  constant  MaxUsers", "user.go:20-20  variable  registry"}},
-		{"name substring", []string{"--name", "ame$", "-k", "method"}, []string{"user.go:12-12  method  User.Rename", "user.go:16-16  method  Admin.Rename"}},
+		{"kind repeated", []string{"-k", "constant", "-k", "variable"}, []string{"user.go:18  constant  MaxUsers", "user.go:20  variable  registry"}},
+		{"kind comma", []string{"--kind", "constant,variable"}, []string{"user.go:18  constant  MaxUsers", "user.go:20  variable  registry"}},
+		{"name substring", []string{"--name", "ame$", "-k", "method"}, []string{"user.go:12  method  User.Rename", "user.go:16  method  Admin.Rename"}},
 		{"name case sensitive", []string{"--name", "^user"}, nil},
 		{"name ignore case", []string{"--name", "^user", "-i", "-k", "type"}, []string{"user.go:3-6  type  User"}},
-		{"qualified", []string{"-Q", `^Admin\.`}, []string{"user.go:16-16  method  Admin.Rename"}},
-		{"qualified ignore case", []string{"-Q", `^admin\.r`, "-i"}, []string{"user.go:16-16  method  Admin.Rename"}},
-		{"in exact", []string{"--in", "User"}, []string{"user.go:4-4  field  User.Name", "user.go:5-5  field  User.age", "user.go:12-12  method  User.Rename", "user.go:14-14  method  User.id"}},
+		{"qualified", []string{"-Q", `^Admin\.`}, []string{"user.go:16  method  Admin.Rename"}},
+		{"qualified ignore case", []string{"-Q", `^admin\.r`, "-i"}, []string{"user.go:16  method  Admin.Rename"}},
+		{"in exact", []string{"--in", "User"}, []string{"user.go:4  field  User.Name", "user.go:5  field  User.age", "user.go:12  method  User.Rename", "user.go:14  method  User.id"}},
 		{"in is case sensitive even with -i", []string{"--in", "user", "-i"}, nil},
-		{"exported", []string{"--exported", "--in", "User"}, []string{"user.go:4-4  field  User.Name", "user.go:12-12  method  User.Rename"}},
-		{"combined", []string{"-k", "method", "--in", "User", "--name", "^id$"}, []string{"user.go:14-14  method  User.id"}},
+		{"exported", []string{"--exported", "--in", "User"}, []string{"user.go:4  field  User.Name", "user.go:12  method  User.Rename"}},
+		{"combined", []string{"-k", "method", "--in", "User", "--name", "^id$"}, []string{"user.go:14  method  User.id"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -404,7 +452,7 @@ func TestLimit(t *testing.T) {
 	if code != 0 {
 		t.Errorf("code = %d", code)
 	}
-	expectLines(t, stdout, "a.go:2-2  function  F0", "a.go:3-3  function  F1")
+	expectLines(t, stdout, "a.go:2  function  F0", "a.go:3  function  F1")
 	if want := "showing 2 of 5 definitions (3 omitted)"; !strings.Contains(stderr, want) ||
 		!strings.Contains(stderr, "PATH") || !strings.Contains(stderr, "--kind") || !strings.Contains(stderr, "--name") || !strings.Contains(stderr, "-k field") ||
 		strings.Count(stderr, "\n") != 1 {
@@ -510,7 +558,7 @@ func TestPathsRelativeToCwd(t *testing.T) {
 	})
 	cwd := filepath.Join(root, "proj")
 	stdout, _, _ := run(t, cwd, "--no-signature", ".", "../other", "a.go")
-	expectLines(t, stdout, filepath.ToSlash(filepath.Join(root, "other", "b.go"))+":2-2  function  B", "a.go:2-2  function  A")
+	expectLines(t, stdout, filepath.ToSlash(filepath.Join(root, "other", "b.go"))+":2  function  B", "a.go:2  function  A")
 }
 
 func TestDisplayPath(t *testing.T) {
@@ -542,16 +590,16 @@ func TestPathsOutsideCwdAreAbsolute(t *testing.T) {
 	abs := func(p string) string { return filepath.ToSlash(filepath.Join(root, p)) }
 
 	stdout, _, _ := run(t, cwd, "--no-signature", abs("other"))
-	expectLines(t, stdout, abs("other/b.go")+":2-2  function  B", abs("other/deep/c.go")+":2-2  function  C")
+	expectLines(t, stdout, abs("other/b.go")+":2  function  B", abs("other/deep/c.go")+":2  function  C")
 
 	stdout, _, _ = run(t, cwd, "--no-signature", cwd)
-	expectLines(t, stdout, "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
+	expectLines(t, stdout, "a.go:2  function  A", "sub/s.go:2  function  S")
 
 	stdout, _, _ = run(t, cwd, "--no-signature", ".")
-	expectLines(t, stdout, "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
+	expectLines(t, stdout, "a.go:2  function  A", "sub/s.go:2  function  S")
 
 	stdout, _, _ = run(t, cwd, "--no-signature", "sub", abs("other/b.go"), "a.go")
-	expectLines(t, stdout, abs("other/b.go")+":2-2  function  B", "a.go:2-2  function  A", "sub/s.go:2-2  function  S")
+	expectLines(t, stdout, abs("other/b.go")+":2  function  B", "a.go:2  function  A", "sub/s.go:2  function  S")
 }
 
 func TestSymlinkArgument(t *testing.T) {
@@ -564,14 +612,14 @@ func TestSymlinkArgument(t *testing.T) {
 		t.Skip("symlink unsupported:", err)
 	}
 	stdout, _, _ := run(t, cwd, "--no-signature", "link")
-	expectLines(t, stdout, "link/b.go:2-2  function  B")
+	expectLines(t, stdout, "link/b.go:2  function  B")
 
 	outside := t.TempDir()
 	if err := os.Symlink(filepath.Join(root, "other", "b.go"), filepath.Join(outside, "ln.go")); err != nil {
 		t.Skip("symlink unsupported:", err)
 	}
 	stdout, _, _ = run(t, cwd, "--no-signature", filepath.Join(outside, "ln.go"))
-	expectLines(t, stdout, filepath.ToSlash(filepath.Join(outside, "ln.go"))+":2-2  function  B")
+	expectLines(t, stdout, "2  function  B")
 }
 
 func TestGitignoreHiddenAndExplicit(t *testing.T) {
@@ -584,9 +632,9 @@ func TestGitignoreHiddenAndExplicit(t *testing.T) {
 		".dot/inner.go": "package a\nfunc Inner() {}\n",
 	})
 	stdout, _, _ := run(t, root, "--no-signature")
-	expectLines(t, stdout, "main.go:2-2  function  Main")
+	expectLines(t, stdout, "main.go:2  function  Main")
 	stdout, _, _ = run(t, root, "--no-signature", "gen.go", ".hidden.go")
-	expectLines(t, stdout, ".hidden.go:2-2  function  Hidden", "gen.go:2-2  function  Gen")
+	expectLines(t, stdout, ".hidden.go:2  function  Hidden", "gen.go:2  function  Gen")
 }
 
 func TestSyntaxErrorWarning(t *testing.T) {
@@ -597,7 +645,7 @@ func TestSyntaxErrorWarning(t *testing.T) {
 	if code != 0 {
 		t.Errorf("code = %d", code)
 	}
-	if !strings.Contains(stdout, "bad.go:3-3  function  Before") || !strings.Contains(stdout, "good.go:2-2  function  Good") {
+	if !strings.Contains(stdout, "bad.go:3  function  Before") || !strings.Contains(stdout, "good.go:2  function  Good") {
 		t.Errorf("stdout = %q", stdout)
 	}
 	if want := "zazat: warning: syntax errors in 1 file; results may be incomplete: bad.go\n"; stderr != want {
@@ -711,7 +759,7 @@ func TestUnreadableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, stderr, code := run(t, root, "--no-signature")
-	expectLines(t, stdout, "ok.go:2-2  function  Ok")
+	expectLines(t, stdout, "ok.go:2  function  Ok")
 	if code != 2 || !strings.Contains(stderr, "locked.go") {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
@@ -723,7 +771,7 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, .gitignore matches and minified JavaScript and TypeScript.", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10 lines per definition, 1000 lines max;", "(default 200; 50 with --grep)", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent or known from --in or the signature.", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, .gitignore matches and minified JavaScript and TypeScript.", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10 lines per definition, 1000 lines max;", "(default 200; 50 with --grep)", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}
@@ -792,28 +840,28 @@ func TestMixedLanguages(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 	expectLines(t, stdout,
-		"README.md:1-1  heading  title",
-		"a.go:2-2  function  GoFunc",
-		"b.py:1-1  function  py_func",
-		"c.pyi:1-1  function  stub_func",
-		"d.ts:1-1  constant  cast",
-		"d.ts:2-2  function  tsFunc",
-		"e.tsx:1-1  function  View",
-		"f.mts:1-1  function  mtsFunc",
-		"g.cts:1-1  function  ctsFunc",
-		"h.js:1-1  function  jsFunc",
-		"i.jsx:1-1  function  Comp",
-		"j.mjs:1-1  function  mjsFunc",
-		"k.cjs:1-1  function  cjsFunc",
+		"README.md:1  heading  title",
+		"a.go:2  function  GoFunc",
+		"b.py:1  function  py_func",
+		"c.pyi:1  function  stub_func",
+		"d.ts:1  constant  cast",
+		"d.ts:2  function  tsFunc",
+		"e.tsx:1  function  View",
+		"f.mts:1  function  mtsFunc",
+		"g.cts:1  function  ctsFunc",
+		"h.js:1  function  jsFunc",
+		"i.jsx:1  function  Comp",
+		"j.mjs:1  function  mjsFunc",
+		"k.cjs:1  function  cjsFunc",
 	)
 }
 
 func TestLangFilter(t *testing.T) {
 	root := project(t, mixedFiles)
-	goOnly := []string{"a.go:2-2  function  GoFunc"}
-	python := []string{"b.py:1-1  function  py_func", "c.pyi:1-1  function  stub_func"}
-	typescript := []string{"d.ts:1-1  constant  cast", "d.ts:2-2  function  tsFunc", "e.tsx:1-1  function  View", "f.mts:1-1  function  mtsFunc", "g.cts:1-1  function  ctsFunc"}
-	javascript := []string{"h.js:1-1  function  jsFunc", "i.jsx:1-1  function  Comp", "j.mjs:1-1  function  mjsFunc", "k.cjs:1-1  function  cjsFunc"}
+	goOnly := []string{"a.go:2  function  GoFunc"}
+	python := []string{"b.py:1  function  py_func", "c.pyi:1  function  stub_func"}
+	typescript := []string{"d.ts:1  constant  cast", "d.ts:2  function  tsFunc", "e.tsx:1  function  View", "f.mts:1  function  mtsFunc", "g.cts:1  function  ctsFunc"}
+	javascript := []string{"h.js:1  function  jsFunc", "i.jsx:1  function  Comp", "j.mjs:1  function  mjsFunc", "k.cjs:1  function  cjsFunc"}
 	cases := []struct {
 		args []string
 		want []string
@@ -854,7 +902,7 @@ func TestExplicitFileOfUnselectedLanguageIsSkipped(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, stdout, "a.go:2-2  function  GoFunc")
+	expectLines(t, stdout, "a.go:2  function  GoFunc")
 	stdout, stderr, code = run(t, root, "--no-signature", "--lang", "go", "b.py")
 	if code != 1 || stdout != "" || stderr != "" {
 		t.Errorf("only unselected: code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -882,7 +930,7 @@ func TestSyntaxErrorWarningAcrossLanguages(t *testing.T) {
 	if code != 0 {
 		t.Errorf("code = %d", code)
 	}
-	for _, want := range []string{"bad.py:1-1  function  before", "bad.ts:1-1  function  before", "ok.py:1-1  function  ok"} {
+	for _, want := range []string{"bad.py:1  function  before", "bad.ts:1  function  before", "ok.py:1  function  ok"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout lacks %q: %q", want, stdout)
 		}
@@ -931,17 +979,17 @@ func TestPythonDocstringBodies(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    ... docstring lines 3-4 omitted (--doc)", "    def method(self):", "        \"\"\"Method.", "        ... docstring lines 7-8 omitted (--doc)", "", "a.pyi:5-8  [C] def method(self)")
+	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    ... docstring lines 3-4 omitted (--doc)", "    def method(self):", "        \"\"\"Method.", "        ... docstring lines 7-8 omitted (--doc)", "", "a.pyi:5-8  def method(self)")
 	out, stderr, code = run(t, root, "--numbered-body")
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "a.pyi:1-8  class C", "1\tclass C:", "2\t    \"\"\"Class.", "\t    ... docstring lines 3-4 omitted (--doc)", "5\t    def method(self):", "6\t        \"\"\"Method.", "\t        ... docstring lines 7-8 omitted (--doc)", "", "a.pyi:5-8  [C] def method(self)")
+	expectLines(t, out, "a.pyi:1-8  class C", "1\tclass C:", "2\t    \"\"\"Class.", "\t    ... docstring lines 3-4 omitted (--doc)", "5\t    def method(self):", "6\t        \"\"\"Method.", "\t        ... docstring lines 7-8 omitted (--doc)", "", "a.pyi:5-8  def method(self)")
 	out, stderr, code = run(t, root, "--body", "--doc")
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    Details.", "    \"\"\"", "    def method(self):", "        \"\"\"Method.", "        Details.", "        \"\"\"", "", "a.pyi:5-8  [C] def method(self)")
+	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    Details.", "    \"\"\"", "    def method(self):", "        \"\"\"Method.", "        Details.", "        \"\"\"", "", "a.pyi:5-8  def method(self)")
 }
 
 func TestPythonDocstringBodyLimit(t *testing.T) {
@@ -954,7 +1002,7 @@ func TestPythonDocstringBodyLimit(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "long.py:1-1104  def f()", "def f():", "    \"\"\"Summary.", "    ... docstring lines 3-1103 omitted (--doc)", "    pass")
+	expectLines(t, out, "1-1104  def f()", "def f():", "    \"\"\"Summary.", "    ... docstring lines 3-1103 omitted (--doc)", "    pass")
 	out, stderr, code = run(t, root, "marker.py", "--numbered-body")
 	if code != 0 || !strings.Contains(stderr, "1 definitions shown without full body") || !strings.HasSuffix(out, "\n\t        ... docstring lines 1000-1001 omitted (--doc)\n") {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
@@ -970,7 +1018,7 @@ func TestBodyLimitPreservesPreviousRange(t *testing.T) {
 	root := project(t, map[string]string{"a.py": src})
 	out, stderr, code := run(t, root, "-k", "type,method", "--body")
 	want := "zazat: bodies cut at 1000 lines; 2 definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n"
-	if code != 0 || stderr != want || !strings.HasSuffix(out, "\na.py:990-1010  [A] class D\n\na.py:995-996  [A.D] def e(self)\n") {
+	if code != 0 || stderr != want || !strings.HasSuffix(out, "\na.py:990-1010  class D\n\na.py:995-996  def e(self)\n") {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 }
@@ -1049,7 +1097,7 @@ func TestScanDisplayOrder(t *testing.T) {
 		"z.go":   "package p\nfunc Z() {}\n",
 	})
 	out, stderr, code := run(t, root, "b.go:3", "b.go:2", ".", "a")
-	want := "a.go:2-2  func A()\na/x.go:2-2  func X()\nb.go:2-2  func B()\nb.go:3-3  func C()\nz.go:2-2  func Z()\n"
+	want := "a.go:2  func A()\na/x.go:2  func X()\nb.go:2  func B()\nb.go:3  func C()\nz.go:2  func Z()\n"
 	if out != want || stderr != "" || code != 0 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, stderr)
 	}
@@ -1062,7 +1110,7 @@ func TestBodyBudgetAcrossFiles(t *testing.T) {
 	})
 	out, stderr, code := run(t, root, "--numbered-body")
 	if code != 0 || !strings.Contains(stderr, "bodies cut at 1000 lines; 1 definitions") ||
-		strings.Count(out, "\t") != defaultBodyLimit || !strings.HasSuffix(out, "1001\t}\n\nb.go:2-2  func B()\n") {
+		strings.Count(out, "\t") != defaultBodyLimit || !strings.HasSuffix(out, "1001\t}\n\nb.go:2  func B()\n") {
 		t.Fatalf("code=%d, numbered lines=%d, output ends with %q, stderr=%q",
 			code, strings.Count(out, "\t"), out[max(0, len(out)-60):], stderr)
 	}
@@ -1171,7 +1219,7 @@ func expectScanPaths(t *testing.T, cwd string, args []string, paths ...string) {
 	}
 	var want []string
 	for _, path := range paths {
-		want = append(want, path+":2-2  function  A")
+		want = append(want, path+":2  function  A")
 	}
 	expectLines(t, out, want...)
 }
@@ -1183,7 +1231,7 @@ func TestScanLineRootOrder(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "a/x.go:2-2  function  A", "a/x.go:3-3  function  B", "z.go:3-3  function  B")
+	expectLines(t, out, "a/x.go:2  function  A", "a/x.go:3  function  B", "z.go:3  function  B")
 }
 
 func TestMarkdownLanguageAndOutput(t *testing.T) {
@@ -1192,24 +1240,37 @@ func TestMarkdownLanguageAndOutput(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "b.md:1-2  # Parent", "b.md:2-2  [Parent] ## Child", "c.markdown:1-1  # Other")
+	expectLines(t, out, "b.md:1-2  # Parent", "b.md:2  ## Child", "c.markdown:1  # Other")
 	out, stderr, code = run(t, root, "--in", "Parent", "--lang", "markdown")
 	if code != 0 || stderr != "" {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
-	expectLines(t, out, "b.md:2-2  ## Child")
+	expectLines(t, out, "b.md:2  ## Child")
 	out, stderr, code = run(t, root, "--lang", "go,md", "-k", "heading")
 	if code != 0 || stderr != "" || strings.Contains(out, "a.go") {
 		t.Fatalf("out=%q code=%d stderr=%q", out, code, stderr)
 	}
-	expectLines(t, out, "b.md:1-2  # Parent", "b.md:2-2  [Parent] ## Child", "c.markdown:1-1  # Other")
+	expectLines(t, out, "b.md:1-2  # Parent", "b.md:2  ## Child", "c.markdown:1  # Other")
+}
+
+func TestMarkdownContainerOutput(t *testing.T) {
+	root := project(t, map[string]string{"one.md": "# Title\n## Section\n### Child\n", "two.md": "# First\n## Section\n# Second\n## Other\n"})
+	out, stderr, code := run(t, root)
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "one.md:1-3  # Title", "one.md:2-3  ## Section", "one.md:3  ### Child", "two.md:1-2  # First", "two.md:2  ## Section", "two.md:3-4  # Second", "two.md:4  ## Other")
+	out, stderr, code = run(t, root, "--json")
+	if code != 0 || stderr != "" || !strings.Contains(out, `"container":"Title","qualified_name":"Title.Section"`) || !strings.Contains(out, `"container":"First","qualified_name":"First.Section"`) {
+		t.Fatalf("out=%q code=%d stderr=%q", out, code, stderr)
+	}
 }
 
 func TestMarkdownBlankLineSelection(t *testing.T) {
 	root := project(t, map[string]string{"a.md": "# Parent\n## First\ntext\n\n## Second\n\n"})
 	for _, tc := range []struct{ path, want string }{
-		{"a.md:4", "2-4  [Parent] ## First"},
-		{"a.md:6", "5-6  [Parent] ## Second"},
+		{"a.md:4", "2-4  ## First"},
+		{"a.md:6", "5-6  ## Second"},
 	} {
 		out, stderr, code := run(t, root, tc.path)
 		if code != 0 || stderr != "" || !strings.Contains(out, tc.want) {
@@ -1224,8 +1285,8 @@ func TestMarkdownDottedContainer(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"--in", "v1.2 Notes"}, []string{"a.md:2-2  ## Child", "a.md:3-3  ## Other"}},
-		{[]string{"--in", "v1.2 Notes", "--name", "^Child$"}, []string{"a.md:2-2  ## Child"}},
+		{[]string{"--in", "v1.2 Notes"}, []string{"a.md:2  ## Child", "a.md:3  ## Other"}},
+		{[]string{"--in", "v1.2 Notes", "--name", "^Child$"}, []string{"a.md:2  ## Child"}},
 	} {
 		out, stderr, code := run(t, root, tc.args...)
 		if code != 0 || stderr != "" {

@@ -17,6 +17,30 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+func TestContainerImplied(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		want      []bool
+	}{
+		{"sole h1", "# Title\n## Section\n### Child\n", []bool{false, true, false}},
+		{"two h1s", "# First\n## Section\n# Second\n## Section\n", []bool{false, false, false, false}},
+		{"no h1", "## Section\n", []bool{false}},
+		{"unnamed h1", "#\n## Orphan\n# Title\n##\n### Child\n", []bool{false, false, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defs, err := New().Extract("a.md", []byte(tc.src))
+			if err != nil || len(defs) != len(tc.want) {
+				t.Fatalf("defs=%+v err=%v", defs, err)
+			}
+			for i, d := range defs {
+				if d.ContainerImplied != tc.want[i] {
+					t.Errorf("%s: ContainerImplied=%v, want %v", d.Name, d.ContainerImplied, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
 func TestMultilineSetextAndReuse(t *testing.T) {
 	e := New()
 	first, err := e.Extract("first.md", []byte("# Before\n##\n### Child\n"))

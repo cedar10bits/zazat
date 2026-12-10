@@ -140,7 +140,7 @@ func TestBodyWithReusedReadBuffer(t *testing.T) {
 		path := fmt.Sprintf("f%03d.go", i)
 		body := fmt.Sprintf("func F() { println(%d) }\n", i)
 		files[path] = "package p\n" + body
-		fmt.Fprintf(&want, "%s:2-2  func F()\n%s", path, body)
+		fmt.Fprintf(&want, "%s:2  func F()\n%s", path, body)
 	}
 	got, stderr, code := run(t, project(t, files), "--body", "--no-limit")
 	if code != 0 || stderr != "" {

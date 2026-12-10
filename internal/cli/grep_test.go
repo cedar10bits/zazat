@@ -30,15 +30,15 @@ func TestGrepAttribution(t *testing.T) {
 	}{
 		{[]string{"--grep", "hit"}, []string{
 			"a.py:1-13  class C", "2\t    attr = \"hit attr\"",
-			"a.py:4-10  [C] def m(self)", "6\t        hit doc", "10\t            return \"hit local\"",
+			"a.py:4-10  def m(self)", "6\t        hit doc", "10\t            return \"hit local\"",
 		}},
-		{[]string{"--grep", "hit attr", "-k", "field,type"}, []string{"a.py:2-2  [C] attr", "2\t    attr = \"hit attr\""}},
+		{[]string{"--grep", "hit attr", "-k", "field,type"}, []string{"a.py:2  [C] attr", "2\t    attr = \"hit attr\""}},
 		{[]string{"--grep", "hit", "--name", "^C$"}, []string{
 			"a.py:1-13  class C", "2\t    attr = \"hit attr\"", "6\t        hit doc", "10\t            return \"hit local\"",
 		}},
 		{[]string{"--grep", "HIT DOC", "-i", "--doc"}, []string{"a.py:4-10  [C] def m(self)", "6\t        hit doc"}},
-		{[]string{"a.py:4", "--grep", "hit"}, []string{"a.py:4-10  [C] def m(self)", "6\t        hit doc", "10\t            return \"hit local\""}},
-		{[]string{"a.py:1", "--grep", "hit doc"}, []string{"a.py:1-13  class C", "6\t        hit doc"}},
+		{[]string{"a.py:4", "--grep", "hit"}, []string{"4-10  [C] def m(self)", "6\t        hit doc", "10\t            return \"hit local\""}},
+		{[]string{"a.py:1", "--grep", "hit doc"}, []string{"1-13  class C", "6\t        hit doc"}},
 	} {
 		out, stderr, code := run(t, root, tc.args...)
 		if code != 0 || stderr != "" {
@@ -96,7 +96,7 @@ func TestGrepSharedExtents(t *testing.T) {
 	if code != 0 {
 		t.Fatal(code)
 	}
-	expectLines(t, out, "a.go:3-3  [T] F int", "3\t\tF, G int // hit", "a.go:3-3  [T] G int")
+	expectLines(t, out, "a.go:3  [T] F int", "3\t\tF, G int // hit", "a.go:3  [T] G int")
 	out, _, _ = run(t, root, "--grep", "hit", "-k", "field", "--json")
 	if strings.Count(out, `"matches":[{"line":3,"text":"\tF, G int // hit"}]`) != 2 {
 		t.Error(out)
@@ -231,7 +231,7 @@ func TestGrepDefaultLimitIs50(t *testing.T) {
 func TestGrepSharedExtentsAfterCut(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package p\n" + goFuncs(100, 10) + "type T struct {\n\tF, G int // hit\n}\n"})
 	out, stderr, code := run(t, root, "--grep", "hit", "-k", "function,field", "--limit", "200")
-	if code != 0 || stderr != fmt.Sprintf(grepTotalNotice, 2) || !strings.HasSuffix(out, "a.go:1203-1203  [T] F int\na.go:1203-1203  [T] G int\n") {
+	if code != 0 || stderr != fmt.Sprintf(grepTotalNotice, 2) || !strings.HasSuffix(out, "a.go:1203  [T] F int\na.go:1203  [T] G int\n") {
 		t.Errorf("%d %q %q", code, stderr, out[max(len(out)-100, 0):])
 	}
 }

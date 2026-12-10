@@ -44,8 +44,9 @@ PATH is a file or directory (default "."); append :LINE[-END] to select a range.
 Directories are walked recursively, skipping hidden entries, .gitignore matches and minified JavaScript and TypeScript.
 Output is one definition per line:
   path:start-end  [container] signature
+For one file PATH, the path is omitted; a one-line definition uses start only.
 start is the declaration line (decorators included); --doc moves it to the doc comment.
-Container is omitted if absent or known from --in or the signature.
+Container is omitted if absent, already printed, or known from --in or the signature.
 
 Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
@@ -107,6 +108,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	cfg.format.omitPath = len(cfg.args) == 1 && plan.SingleFile()
 	out := bufio.NewWriter(stdout)
 	sink := newSink(out, cfg)
 	ambiguity := newAmbiguityTracker(cfg.opts)

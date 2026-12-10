@@ -12,7 +12,8 @@ import (
 )
 
 type lineFormat struct {
-	long, noSignature, containerKnown, doc, numberedBody bool
+	long, noSignature, containerKnown, doc, numberedBody, omitPath bool
+	containerPrinted                                               bool
 }
 
 func (f lineFormat) startLine(d definition.Definition) int {
@@ -23,11 +24,16 @@ func (f lineFormat) startLine(d definition.Definition) int {
 }
 
 func appendLine(dst []byte, d *definition.Definition, format lineFormat) []byte {
-	dst = append(dst, d.Path...)
-	dst = append(dst, ':')
-	dst = strconv.AppendInt(dst, int64(format.startLine(*d)), 10)
-	dst = append(dst, '-')
-	dst = strconv.AppendInt(dst, int64(d.EndLine), 10)
+	if !format.omitPath {
+		dst = append(dst, d.Path...)
+		dst = append(dst, ':')
+	}
+	start := format.startLine(*d)
+	dst = strconv.AppendInt(dst, int64(start), 10)
+	if start != d.EndLine {
+		dst = append(dst, '-')
+		dst = strconv.AppendInt(dst, int64(d.EndLine), 10)
+	}
 	dst = append(dst, ' ', ' ')
 	if format.noSignature || format.long {
 		dst = append(dst, d.Kind...)
@@ -41,7 +47,7 @@ func appendLine(dst []byte, d *definition.Definition, format lineFormat) []byte 
 			return append(dst, '\n')
 		}
 		dst = append(dst, ' ', ' ')
-	} else if d.Container != "" && !format.containerKnown && !d.ContainerInSignature {
+	} else if d.Container != "" && !format.containerKnown && !format.containerPrinted && !d.ContainerImplied {
 		dst = append(dst, '[')
 		dst = append(dst, d.Container...)
 		dst = append(dst, ']', ' ')
@@ -106,11 +112,13 @@ func (w *definitionWriter) write(defs []result, src []byte) {
 		sourceLines = bytes.Split(src, []byte("\n"))
 	}
 	var previousStart, previousEnd int
+	var containers containerTracker
 	for _, d := range defs {
 		if w.body && w.started {
 			fmt.Fprintln(out)
 		}
 		w.started = true
+		format.containerPrinted = containers.printed(d.Definition)
 		w.line = appendLine(w.line[:0], d.Definition, format)
 		_, _ = out.Write(w.line)
 		if !w.body {
@@ -150,8 +158,10 @@ type matchWriter struct {
 func (w *matchWriter) write(defs []result, _ []byte) {
 	out, format, noLimit := w.out, w.format, w.noLimit
 	var shown *result
+	var containers containerTracker
 	for i := range defs {
 		d := &defs[i]
+		format.containerPrinted = containers.printed(d.Definition)
 		w.line = appendLine(w.line[:0], d.Definition, format)
 		_, _ = out.Write(w.line)
 		// Equal extents receive identical matches, so one copy is enough.

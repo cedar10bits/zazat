@@ -259,5 +259,5 @@ func TestHiddenFlagTraversal(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatal(code, stderr)
 	}
-	expectLines(t, out, ".hidden.go:2-2  function  Hidden", "main.go:2-2  function  Main")
+	expectLines(t, out, ".hidden.go:2  function  Hidden", "main.go:2  function  Main")
 }

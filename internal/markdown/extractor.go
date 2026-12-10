@@ -56,6 +56,8 @@ func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definiti
 		name         string
 	}
 	var stack []section
+	var containers []int
+	h1Index, h1Count := -1, 0
 	line, pos := 1, 0
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
 		h, ok := n.(*ast.Heading)
@@ -83,9 +85,11 @@ func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definiti
 		}
 		name := strings.TrimSpace(strings.Join(parts, " "))
 		container := ""
+		containerIndex := -1
 		for _, s := range slices.Backward(stack) {
 			if s.name != "" {
 				container = s.name
+				containerIndex = s.index
 				break
 			}
 		}
@@ -93,11 +97,20 @@ func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definiti
 		if name != "" {
 			index = len(defs)
 			defs = append(defs, definition.Definition{Kind: definition.Heading, Subkind: fmt.Sprintf("h%d", h.Level), Name: name, Container: container, Signature: strings.Repeat("#", h.Level) + " " + name, Exported: true, Language: "markdown", Path: path, StartLine: line, DocStartLine: line, EndLine: last})
+			containers = append(containers, containerIndex)
+			if h.Level == 1 {
+				h1Index, h1Count = index, h1Count+1
+			}
 		}
 		if index < 0 {
 			name = ""
 		}
 		stack = append(stack, section{h.Level, index, name})
+	}
+	if h1Count == 1 {
+		for i, parent := range containers {
+			defs[i].ContainerImplied = parent == h1Index
+		}
 	}
 	return defs, nil
 }

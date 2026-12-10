@@ -100,7 +100,7 @@ func TestEmptyFile(t *testing.T) {
 	}
 }
 
-func TestContainerInSignature(t *testing.T) {
+func TestContainerImplied(t *testing.T) {
 	e := New()
 	defs, err := e.Extract("a.go", []byte("package a\ntype S struct { Field int }\ntype I interface { Read() }\ntype T[K any] struct{}\nfunc (s *S) Run() {}\nfunc (s (S)) Paren() {}\nfunc (t T[K]) Generic() {}\nfunc Free() {}\n"))
 	if err != nil {
@@ -109,8 +109,8 @@ func TestContainerInSignature(t *testing.T) {
 	found := map[string]bool{}
 	for _, d := range defs {
 		found[d.Name] = true
-		if d.ContainerInSignature != (d.Name == "Run" || d.Name == "Paren" || d.Name == "Generic") {
-			t.Errorf("%s: ContainerInSignature = %v", d.Name, d.ContainerInSignature)
+		if d.ContainerImplied != (d.Name == "Run" || d.Name == "Paren" || d.Name == "Generic") {
+			t.Errorf("%s: ContainerImplied = %v", d.Name, d.ContainerImplied)
 		}
 	}
 	for _, name := range []string{"S", "Field", "I", "Read", "T", "Run", "Paren", "Generic", "Free"} {
