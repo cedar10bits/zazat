@@ -179,7 +179,7 @@ func TestPrefilterSyntaxWarning(t *testing.T) {
 }
 
 func TestPrefilterNamesInFixtures(t *testing.T) {
-	checkNamesInSource(t, "../golang/testdata", "../python/testdata", "../jsts/testdata")
+	checkNamesInSource(t, "../golang/testdata", "../python/testdata", "../jsts/testdata", "../markdown/testdata")
 }
 
 func TestPrefilterNamesInCorpora(t *testing.T) {

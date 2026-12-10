@@ -5,6 +5,7 @@ import (
 	"github.com/cedar10bits/zazat/internal/definition"
 	"github.com/cedar10bits/zazat/internal/golang"
 	"github.com/cedar10bits/zazat/internal/jsts"
+	"github.com/cedar10bits/zazat/internal/markdown"
 	"github.com/cedar10bits/zazat/internal/python"
 	"path/filepath"
 	"slices"
@@ -29,9 +30,10 @@ var languages = []*language{
 	{name: "typescript", exts: []string{".ts", ".mts", ".cts"}, skipMinified: true, new: func() definition.Extractor { return jsts.NewTypeScript() }},
 	{name: "typescript", exts: []string{".tsx"}, skipMinified: true, new: func() definition.Extractor { return jsts.NewTSX() }},
 	{name: "javascript", exts: []string{".js", ".jsx", ".mjs", ".cjs"}, skipMinified: true, new: func() definition.Extractor { return jsts.NewJavaScript() }},
+	{name: "markdown", exts: []string{".md", ".markdown"}, new: func() definition.Extractor { return markdown.New() }},
 }
 
-var languageAliases = map[string]string{"py": "python", "ts": "typescript", "js": "javascript"}
+var languageAliases = map[string]string{"py": "python", "ts": "typescript", "js": "javascript", "md": "markdown"}
 
 func languageNames() string {
 	var names []string

@@ -1,6 +1,6 @@
 # zazat
 
-A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code across directories. Supported languages: Go, Python, TypeScript, JavaScript.
+A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown across directories. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
 
 ```sh
 go install .

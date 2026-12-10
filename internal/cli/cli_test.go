@@ -792,6 +792,7 @@ func TestMixedLanguages(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 	expectLines(t, stdout,
+		"README.md:1-1  heading  title",
 		"a.go:2-2  function  GoFunc",
 		"b.py:1-1  function  py_func",
 		"c.pyi:1-1  function  stub_func",
@@ -840,7 +841,7 @@ func TestLangValidation(t *testing.T) {
 	root := project(t, mixedFiles)
 	for _, v := range []string{"rust", "go,ruby", "Go", ""} {
 		stdout, stderr, code := run(t, root, "--lang", v)
-		want := "(valid: go, python (py), typescript (ts), javascript (js))"
+		want := "(valid: go, python (py), typescript (ts), javascript (js), markdown (md))"
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "invalid language") || !strings.Contains(stderr, want) {
 			t.Errorf("%q: code=%d stdout=%q stderr=%q", v, code, stdout, stderr)
 		}
@@ -862,7 +863,7 @@ func TestExplicitFileOfUnselectedLanguageIsSkipped(t *testing.T) {
 
 func TestUnsupportedExplicitFile(t *testing.T) {
 	root := project(t, mixedFiles)
-	for _, f := range []string{"notes.rb", "README.md"} {
+	for _, f := range []string{"notes.rb"} {
 		stdout, stderr, code := run(t, root, "--lang", "go", f)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, f+": unsupported file type") {
 			t.Errorf("%s: code=%d stdout=%q stderr=%q", f, code, stdout, stderr)
@@ -897,6 +898,7 @@ func TestLanguageTableMatchesExtractors(t *testing.T) {
 		"python":     "def f(): pass\n",
 		"typescript": "function f() {}\n",
 		"javascript": "function f() {}\n",
+		"markdown":   "# Heading\n",
 	}
 	seen := map[string]bool{}
 	for _, l := range languages {
@@ -1182,4 +1184,53 @@ func TestScanLineRootOrder(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
 	expectLines(t, out, "a/x.go:2-2  function  A", "a/x.go:3-3  function  B", "z.go:3-3  function  B")
+}
+
+func TestMarkdownLanguageAndOutput(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc F() {}\n", "b.md": "# Parent\n## Child\n", "c.markdown": "# Other\n"})
+	out, stderr, code := run(t, root, "--lang", "md")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "b.md:1-2  # Parent", "b.md:2-2  [Parent] ## Child", "c.markdown:1-1  # Other")
+	out, stderr, code = run(t, root, "--in", "Parent", "--lang", "markdown")
+	if code != 0 || stderr != "" {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	expectLines(t, out, "b.md:2-2  ## Child")
+	out, stderr, code = run(t, root, "--lang", "go,md", "-k", "heading")
+	if code != 0 || stderr != "" || strings.Contains(out, "a.go") {
+		t.Fatalf("out=%q code=%d stderr=%q", out, code, stderr)
+	}
+	expectLines(t, out, "b.md:1-2  # Parent", "b.md:2-2  [Parent] ## Child", "c.markdown:1-1  # Other")
+}
+
+func TestMarkdownBlankLineSelection(t *testing.T) {
+	root := project(t, map[string]string{"a.md": "# Parent\n## First\ntext\n\n## Second\n\n"})
+	for _, tc := range []struct{ path, want string }{
+		{"a.md:4", "2-4  [Parent] ## First"},
+		{"a.md:6", "5-6  [Parent] ## Second"},
+	} {
+		out, stderr, code := run(t, root, tc.path)
+		if code != 0 || stderr != "" || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: code=%d out=%q stderr=%q", tc.path, code, out, stderr)
+		}
+	}
+}
+
+func TestMarkdownDottedContainer(t *testing.T) {
+	root := project(t, map[string]string{"a.md": "# v1.2 Notes\n## Child\n## Other\n", "b.md": "# 2 Notes\n## Child\n"})
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--in", "v1.2 Notes"}, []string{"a.md:2-2  ## Child", "a.md:3-3  ## Other"}},
+		{[]string{"--in", "v1.2 Notes", "--name", "^Child$"}, []string{"a.md:2-2  ## Child"}},
+	} {
+		out, stderr, code := run(t, root, tc.args...)
+		if code != 0 || stderr != "" {
+			t.Fatalf("%v: code=%d stderr=%q", tc.args, code, stderr)
+		}
+		expectLines(t, out, tc.want...)
+	}
 }
