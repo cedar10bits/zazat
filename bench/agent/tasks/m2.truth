@@ -1,0 +1,16 @@
+Calling `Config::build` and Handling Errors
+Checking Where Errors Are Written
+Error Handling
+Fixing the Error Handling
+Guidelines for Error Handling
+Handling Errors Returned from `run` in `main`
+Improving the Error Message
+Matching on Different Errors
+Printing Errors to Standard Error
+Propagating Errors
+Recoverable Errors with `Result`
+Redirecting Errors to Standard Error
+Refactoring to Improve Modularity and Error Handling
+Returning Errors from `run`
+Shortcuts for Panic on Error
+Unrecoverable Errors with `panic!`

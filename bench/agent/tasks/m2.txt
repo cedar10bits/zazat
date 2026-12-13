@@ -1,0 +1,3 @@
+List the headings in the chapter files (ch*.md) whose text contains `Error` (case-sensitive; also inside longer words such as `Errors`). Write heading text as it appears after the `#` marks.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

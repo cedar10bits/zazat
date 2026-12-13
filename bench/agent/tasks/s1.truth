@@ -1,0 +1,15 @@
+compareDiagnostics
+getFirstIdentifier
+getJSXImplicitImportBase
+getOrCreateCache
+getPackageJsonInfo
+getWildcardDirectories
+hasContextSensitiveParameters
+hasExpandoValueProperty
+isPartOfPossiblyValidTypeOrAbstractComputedPropertyName
+isVarConstLike
+normalizePathForCJSResolution
+parseListTypeOption
+readJsonOrUndefined
+setConfigFileInOptions
+tryParsePatterns

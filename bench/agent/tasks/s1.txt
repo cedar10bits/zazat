@@ -1,0 +1,19 @@
+tsc crashed with this stack trace, and its function names were lost in minification (paths as built under /build/TypeScript/src/compiler; in this repository they are relative to the root). Name the function that contains each frame. Functions declared at file level or inside `namespace` blocks count; for a frame inside a function nested in another function, give the outermost one.
+
+    at /build/TypeScript/src/compiler/utilities.ts:3958:1
+    at /build/TypeScript/src/compiler/utilities.ts:10594:1
+    at /build/TypeScript/src/compiler/utilities.ts:2689:1
+    at /build/TypeScript/src/compiler/utilities.ts:7791:1
+    at /build/TypeScript/src/compiler/utilities.ts:8784:1
+    at /build/TypeScript/src/compiler/utilities.ts:10247:1
+    at /build/TypeScript/src/compiler/moduleNameResolver.ts:2482:1
+    at /build/TypeScript/src/compiler/utilities.ts:9417:1
+    at /build/TypeScript/src/compiler/commandLineParser.ts:4137:1
+    at /build/TypeScript/src/compiler/moduleNameResolver.ts:1071:1
+    at /build/TypeScript/src/compiler/moduleNameResolver.ts:1969:1
+    at /build/TypeScript/src/compiler/commandLineParser.ts:1900:1
+    at /build/TypeScript/src/compiler/utilities.ts:10886:1
+    at /build/TypeScript/src/compiler/utilities.ts:7521:1
+    at /build/TypeScript/src/compiler/commandLineParser.ts:3034:1
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

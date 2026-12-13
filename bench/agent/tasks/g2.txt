@@ -1,0 +1,3 @@
+List the functions and methods whose names start with `read` (case-sensitive) declared in the non-test .go files directly in crypto/tls (not its subdirectories). Write functions as `Name` and methods as `Recv.Name`.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

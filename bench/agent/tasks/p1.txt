@@ -1,0 +1,24 @@
+These debug log records were emitted from the asyncio package of a Python 3.15 installation (paths as installed under /usr/local/lib/python3.15; in this repository they are relative to the root). Which of the functions and methods containing these locations have a `raise` statement anywhere in their body (nested functions included)? A method counts on its own, separately from its class; for a location inside a function nested in another function, use the outermost one. Write functions as `name` and methods as `Class.method`.
+
+DEBUG /usr/local/lib/python3.15/asyncio/base_events.py:341
+DEBUG /usr/local/lib/python3.15/asyncio/base_events.py:873
+DEBUG /usr/local/lib/python3.15/asyncio/unix_events.py:737
+DEBUG /usr/local/lib/python3.15/asyncio/selector_events.py:578
+DEBUG /usr/local/lib/python3.15/asyncio/streams.py:279
+DEBUG /usr/local/lib/python3.15/asyncio/staggered.py:75
+DEBUG /usr/local/lib/python3.15/asyncio/locks.py:196
+DEBUG /usr/local/lib/python3.15/asyncio/base_events.py:1745
+DEBUG /usr/local/lib/python3.15/asyncio/streams.py:130
+DEBUG /usr/local/lib/python3.15/asyncio/selector_events.py:1140
+DEBUG /usr/local/lib/python3.15/asyncio/unix_events.py:608
+DEBUG /usr/local/lib/python3.15/asyncio/selector_events.py:898
+DEBUG /usr/local/lib/python3.15/asyncio/tools.py:113
+DEBUG /usr/local/lib/python3.15/asyncio/futures.py:218
+DEBUG /usr/local/lib/python3.15/asyncio/sslproto.py:584
+DEBUG /usr/local/lib/python3.15/asyncio/unix_events.py:133
+DEBUG /usr/local/lib/python3.15/asyncio/selector_events.py:1084
+DEBUG /usr/local/lib/python3.15/asyncio/trsock.py:96
+DEBUG /usr/local/lib/python3.15/asyncio/base_subprocess.py:83
+DEBUG /usr/local/lib/python3.15/asyncio/base_events.py:1951
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

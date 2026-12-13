@@ -1,0 +1,33 @@
+A Go HTTP service hung and its goroutine dump lost its function names; only the frame locations below survived (paths as installed under /usr/local/go/src; in this repository they are relative to the root). Which of the functions and methods containing these locations have a `select` statement anywhere in their body (function literals inside them included)? Write functions as `Name` and methods as `Recv.Name` (receiver type without `*` or type parameters).
+
+goroutine 1 [runnable]:
+	/usr/local/go/src/net/http/httptest/server.go:337
+	/usr/local/go/src/net/http/internal/http2/transport.go:393
+	/usr/local/go/src/net/http/transport.go:2865
+	/usr/local/go/src/net/http/httputil/reverseproxy.go:530
+
+goroutine 2 [runnable]:
+	/usr/local/go/src/net/http/internal/http2/pipe.go:41
+	/usr/local/go/src/net/http/server.go:1727
+	/usr/local/go/src/net/http/transport.go:2445
+	/usr/local/go/src/net/http/transfer.go:1051
+
+goroutine 3 [runnable]:
+	/usr/local/go/src/net/http/client.go:802
+	/usr/local/go/src/net/http/pattern.go:183
+	/usr/local/go/src/net/http/internal/http2/http2.go:190
+	/usr/local/go/src/net/http/server.go:3775
+
+goroutine 4 [runnable]:
+	/usr/local/go/src/net/http/internal/http2/server.go:2349
+	/usr/local/go/src/net/http/roundtrip_js.go:169
+	/usr/local/go/src/net/http/internal/http2/transport.go:2342
+	/usr/local/go/src/net/http/internal/http2/transport.go:2463
+
+goroutine 5 [runnable]:
+	/usr/local/go/src/net/http/internal/http2/transport.go:1820
+	/usr/local/go/src/net/http/fcgi/child.go:163
+	/usr/local/go/src/net/http/httputil/reverseproxy.go:839
+	/usr/local/go/src/net/http/httptest/server.go:660
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

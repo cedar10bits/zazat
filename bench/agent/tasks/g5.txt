@@ -1,0 +1,3 @@
+List the functions and methods in the non-test .go files directly in database/sql whose code refers to the identifier `closemu`. Mentions in comments do not count. Write functions as `Name` and methods as `Recv.Name`.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

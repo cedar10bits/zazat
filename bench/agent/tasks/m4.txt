@@ -1,0 +1,3 @@
+List the level-3 (`###`) headings in the chapter files (ch*.md) whose section is at least 200 lines long. A section runs from its heading line through the line before the next heading of level 1–3, or through the end of the file; deeper subsections count toward it. Write heading text as it appears after the `#` marks.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

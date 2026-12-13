@@ -1,0 +1,3 @@
+Find every line in the chapter files (ch*.md) that contains `trpl::`, code blocks included, and list the innermost heading whose section contains each such line. A heading’s section runs from the heading through the line before the next heading of the same or a higher level, or through the end of the file. Write heading text as it appears after the `#` marks.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

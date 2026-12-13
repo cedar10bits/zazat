@@ -1,0 +1,3 @@
+List the functions in parser.ts whose names start with `parseType`. Functions declared at file level or inside `namespace` blocks count; functions nested inside other functions do not.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

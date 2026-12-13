@@ -1,0 +1,3 @@
+List the members defined directly in class `Server` in asyncio/base_events.py: each `def` in the class body (properties included) as `method NAME`, and each attribute as `field NAME` — a name assigned in the class body, or assigned as `self.NAME = …` in one of its methods. Exclude inherited members.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

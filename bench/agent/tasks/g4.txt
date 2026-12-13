@@ -1,0 +1,3 @@
+List the functions and methods declared in the non-test .go files directly in net/http (not its subdirectories; files with any build constraint included) whose body contains a `go` statement (function literals inside them included). Write functions as `Name` and methods as `Recv.Name`.
+
+Answer with the deduplicated set, one entry per line, and nothing else: no bullets, numbering, explanations, file paths or code fences.

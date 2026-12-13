@@ -1,0 +1,16 @@
+BaseHTTPRequestHandler.parse_request
+CookieJar.make_cookies
+HTTPConnection._send_request
+HTTPConnection._tunnel
+HTTPConnection.request
+HTTPConnection.set_tunnel
+HTTPResponse.__init__
+HTTPResponse._check_close
+HTTPResponse.begin
+HTTPResponse.getheader
+HTTPResponse.getheaders
+HTTPResponse.info
+SimpleHTTPRequestHandler.send_head
+_read_headers
+join_header_words
+parse_headers
