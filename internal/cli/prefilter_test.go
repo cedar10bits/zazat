@@ -37,6 +37,11 @@ func TestPrefilterLiterals(t *testing.T) {
 		{"(?i)é", nil},
 		{"(?i)ſ", nil},
 		{`Reader\.Read`, []literal{{"Reader", false}}},
+		{"Getting started", []literal{{"Getting", false}}},
+		{"Get started", []literal{{"started", false}}},
+		{"(?i)one two", []literal{{"one", true}}},
+		{`One\ two`, []literal{{"One", false}}},
+		{`One\x20two`, []literal{{"One", false}}},
 		{`\x{FFFD}abc`, []literal{{"abc", false}}},
 		{"パース", []literal{{"パース", false}}},
 		{"[^x]", nil},
@@ -63,6 +68,10 @@ func TestPrefilterInClause(t *testing.T) {
 		{"Outer.Inner", &prefilter{clauses: [][]literal{{{text: "Inner"}}}}},
 		{"Outer.", nil},
 		{"Foo", &prefilter{clauses: [][]literal{{{text: "Foo"}}}}},
+		{"Getting started", &prefilter{clauses: [][]literal{{{text: "Getting"}}}}},
+		{"Get started", &prefilter{clauses: [][]literal{{{text: "started"}}}}},
+		{"Outer.One two", &prefilter{clauses: [][]literal{{{text: "One"}}}}},
+		{" ", nil},
 	} {
 		if got := newPrefilter(nil, nil, tc.in); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("prefilter for --in %q = %+v, want %+v", tc.in, got, tc.want)
@@ -103,6 +112,7 @@ func TestPrefilterScan(t *testing.T) {
 		"names.go":  "\ufeffpackage p\r\nfunc Parſe() {}\r\nfunc FOO() {}\r\n",
 		"upper.go":  "package p\nfunc PARSE() {}\n",
 		"fold.go":   "package p\nfunc K() {}\nfunc ſ() {}\n",
+		"setext.md": "One\ntwo\n===\n\n## Child\n",
 	})
 	for _, tc := range []struct {
 		name string
@@ -122,6 +132,9 @@ func TestPrefilterScan(t *testing.T) {
 		{"line notices", []string{"nested.py:3", "nested.py:80", "other.py:2", "other.py:80", "--name", "absent"}},
 		{"body", []string{"--name", "Parſe", "--body"}},
 		{"grep", []string{"--grep", "return", "--name", "run"}},
+		{"setext name", []string{"--name", "One two"}},
+		{"setext container", []string{"--in", "One two"}},
+		{"setext qualified", []string{"-Q", `One two\.Child`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := parseConfig(tc.args)
@@ -222,12 +235,11 @@ func checkNamesInSource(t *testing.T, roots ...string) {
 			}
 			definitions += len(defs)
 			for _, d := range defs {
-				if !bytes.Contains(src, []byte(d.Name)) {
-					t.Errorf("%s:%d: name %q missing from source", path, d.StartLine, d.Name)
-				}
-				for segment := range strings.SplitSeq(d.Container, ".") {
-					if !bytes.Contains(src, []byte(segment)) {
-						t.Errorf("%s:%d: segment %q of %q missing from source", path, d.StartLine, segment, d.Container)
+				for _, name := range []string{d.Name, d.Container} {
+					for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == ' ' }) {
+						if !bytes.Contains(src, []byte(part)) {
+							t.Errorf("%s:%d: part %q of %q missing from source", path, d.StartLine, part, name)
+						}
 					}
 				}
 			}

@@ -18,14 +18,21 @@ type prefilter struct {
 	clauses [][]literal
 }
 
-// newPrefilter requires extractors to emit names and each dot-delimited
-// container component verbatim from the source.
+// newPrefilter requires each dot- or space-delimited part of a name or
+// container to appear verbatim in the source.
 func newPrefilter(name, qualified *regexp.Regexp, in string) *prefilter {
 	var clauses [][]literal
 	if in != "" {
 		// Container hints depend on definitions that fail the regex filters.
-		if tail := in[strings.LastIndexByte(in, '.')+1:]; tail != "" {
-			clauses = append(clauses, []literal{{text: tail}})
+		tail := in[strings.LastIndexByte(in, '.')+1:]
+		var longest string
+		for part := range strings.SplitSeq(tail, " ") {
+			if len(part) > len(longest) {
+				longest = part
+			}
+		}
+		if longest != "" {
+			clauses = append(clauses, []literal{{text: longest}})
 		}
 	} else {
 		for _, re := range []*regexp.Regexp{name, qualified} {
@@ -138,8 +145,8 @@ func literalRun(nodes []*syntax.Regexp) []literal {
 	for _, node := range nodes {
 		foldCase := node.Flags&syntax.FoldCase != 0
 		for _, r := range node.Rune {
-			// Dots may be synthesized separators, and regexp decodes invalid bytes as RuneError.
-			if r == '.' || r == utf8.RuneError || !utf8.ValidRune(r) || (foldCase && !asciiFold(r)) {
+			// Dots and spaces can be synthesized, and regexp decodes invalid bytes as RuneError.
+			if r == '.' || r == ' ' || r == utf8.RuneError || !utf8.ValidRune(r) || (foldCase && !asciiFold(r)) {
 				save()
 				continue
 			}
