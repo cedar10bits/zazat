@@ -27,6 +27,7 @@ func (A) Free2() {}
 `
 
 func TestInHint(t *testing.T) {
+	const openHint = "\nzazat: --in takes an exact container type; Open is a member of A, B; use --name '^Open$'\n"
 	root := project(t, map[string]string{"a.go": hintsGo})
 	for _, tc := range []struct {
 		name   string
@@ -34,16 +35,16 @@ func TestInHint(t *testing.T) {
 		stderr string
 		code   int
 	}{
-		{"few members", []string{"--in", "Open"}, "zazat: --in takes an exact container type; Open is a member of A, B; use --name '^Open$'\n", 1},
-		{"capped members", []string{"--in", "Close"}, "zazat: --in takes an exact container type; Close is a member of A, B, C (+3 more); use --name '^Close$'\n", 1},
-		{"single member", []string{"--in", "Only"}, "zazat: --in takes an exact container type; Only is a member of A; use --name '^Only$'\n", 1},
-		{"with grep", []string{"--in", "Open", "--grep", "Open"}, "zazat: --in takes an exact container type; Open is a member of A, B; use --name '^Open$'\n", 1},
-		{"json", []string{"--in", "Open", "--json"}, "zazat: --in takes an exact container type; Open is a member of A, B; use --name '^Open$'\n", 1},
-		{"existing type", []string{"--in", "Lonely", "-k", "method"}, "", 1},
-		{"unknown", []string{"--in", "Nothing"}, "", 1},
-		{"top-level function", []string{"--in", "Free"}, "", 1},
+		{"few members", []string{"--in", "Open"}, noDefinitionsNotice + openHint, 1},
+		{"capped members", []string{"--in", "Close"}, noDefinitionsNotice + "\nzazat: --in takes an exact container type; Close is a member of A, B, C (+3 more); use --name '^Close$'\n", 1},
+		{"single member", []string{"--in", "Only"}, noDefinitionsNotice + "\nzazat: --in takes an exact container type; Only is a member of A; use --name '^Only$'\n", 1},
+		{"with grep", []string{"--in", "Open", "--grep", "Open"}, noMatchingDefinitionsNotice + openHint, 1},
+		{"json", []string{"--in", "Open", "--json"}, noDefinitionsNotice + openHint, 1},
+		{"existing type", []string{"--in", "Lonely", "-k", "method"}, noDefinitionsNotice + "\n", 1},
+		{"unknown", []string{"--in", "Nothing"}, noDefinitionsNotice + "\n", 1},
+		{"top-level function", []string{"--in", "Free"}, noDefinitionsNotice + "\n", 1},
 		{"members found", []string{"--in", "A", "-k", "method", "--name", "^Open$"}, "", 0},
-		{"filtered out by kind", []string{"--in", "Lonely", "-k", "function"}, "", 1},
+		{"filtered out by kind", []string{"--in", "Lonely", "-k", "function"}, noDefinitionsNotice + "\n", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, stderr, code := run(t, root, tc.args...)

@@ -352,11 +352,10 @@ func TestFilters(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			stdout, stderr, code := run(t, root, append([]string{"--no-signature"}, c.args...)...)
-			wantCode := 0
+			wantCode, wantErr := 0, ""
 			if c.want == nil {
-				wantCode = 1
+				wantCode, wantErr = 1, noDefinitionsNotice+"\n"
 			}
-			wantErr := ""
 			if c.name == "name substring" {
 				wantErr = "zazat: Rename is defined in 2 containers: Admin, User; add --in TYPE to pick one\n"
 			}
@@ -542,12 +541,12 @@ func TestPathErrors(t *testing.T) {
 func TestNoMatchExitCode(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
 	stdout, stderr, code := run(t, root, "--name", "nothing")
-	if code != 1 || stdout != "" || stderr != "" {
+	if code != 1 || stdout != "" || stderr != noDefinitionsNotice+"\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	stdout, _, code = run(t, project(t, nil), ".")
-	if code != 1 || stdout != "" {
-		t.Errorf("empty dir: code=%d stdout=%q", code, stdout)
+	stdout, stderr, code = run(t, project(t, nil), ".", "--json")
+	if code != 1 || stdout != "" || stderr != noDefinitionsNotice+"\n" {
+		t.Errorf("empty dir: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 
@@ -904,7 +903,7 @@ func TestExplicitFileOfUnselectedLanguageIsSkipped(t *testing.T) {
 	}
 	expectLines(t, stdout, "a.go:2  function  GoFunc")
 	stdout, stderr, code = run(t, root, "--no-signature", "--lang", "go", "b.py")
-	if code != 1 || stdout != "" || stderr != "" {
+	if code != 1 || stdout != "" || stderr != noDefinitionsNotice+"\n" {
 		t.Errorf("only unselected: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

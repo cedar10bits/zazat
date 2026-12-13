@@ -118,7 +118,14 @@ func notices(o outcome, res scanResult, cwd string) []string {
 		fmt.Fprintln(&out, "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies")
 	}
 
-	if total > shown {
+	switch {
+	case exitCode(total, res) == 1:
+		if opts.grep != nil {
+			fmt.Fprintln(&out, "zazat: no definitions with matching lines")
+		} else {
+			fmt.Fprintln(&out, "zazat: no definitions found")
+		}
+	case total > shown:
 		notice := "zazat: showing %d of %d definitions (%d omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit"
 		if fieldsHint {
 			notice += " (fields need -k field)"

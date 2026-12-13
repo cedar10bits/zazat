@@ -13,6 +13,47 @@ import (
 	"github.com/cedar10bits/zazat/internal/walk"
 )
 
+const (
+	noDefinitionsNotice         = "zazat: no definitions found"
+	noMatchingDefinitionsNotice = "zazat: no definitions with matching lines"
+)
+
+func TestNoticesZeroResults(t *testing.T) {
+	grep := &options{grep: regexp.MustCompile("x")}
+	for _, tc := range []struct {
+		name string
+		o    outcome
+		res  scanResult
+		want []string
+	}{
+		{"plain", outcome{opts: &options{}}, scanResult{}, []string{noDefinitionsNotice}},
+		{"grep", outcome{opts: grep}, scanResult{}, []string{noMatchingDefinitionsNotice}},
+		{"grep with body", outcome{opts: grep, grepBodyNotice: true}, scanResult{},
+			[]string{"zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies", noMatchingDefinitionsNotice}},
+		{"other notices", outcome{opts: &options{}}, scanResult{
+			syntax:   []string{"a.go"},
+			minified: []string{"b.js"},
+			notices:  []lineNotice{{path: "a.go", lines: definition.LineRange{Start: 1, End: 1}}},
+		}, []string{
+			noDefinitionsNotice,
+			"zazat: warning: syntax errors in 1 file; results may be incomplete: a.go",
+			"zazat: skipped 1 minified file; use --include-minified to search them: b.js",
+			"zazat: a.go:1: no enclosing definition",
+		}},
+		{"read error", outcome{opts: &options{}}, scanResult{errs: []error{errors.New("read failed")}},
+			[]string{"zazat: read failed"}},
+		{"range error", outcome{opts: grep}, scanResult{rangeErrors: []lineRangeError{{"a.go", 9, 2}}},
+			[]string{"zazat: a.go:9: line out of range (file has 2 lines)"}},
+		{"results", outcome{opts: &options{}, total: 1, shown: 1}, scanResult{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := notices(tc.o, tc.res, "/"); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("notices = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNoticesFullOrderAndPurity(t *testing.T) {
 	cwd := t.TempDir()
 	first := &os.PathError{Op: "open", Path: filepath.Join(cwd, "z.go"), Err: errors.New("bad")}
@@ -48,7 +89,7 @@ func TestNoticesFullOrderAndPurity(t *testing.T) {
 
 func TestNoticeMemberHintSuppressesAmbiguity(t *testing.T) {
 	got := notices(outcome{opts: &options{in: "x"}, ambiguity: "zazat: ambiguity"}, scanResult{inMembers: []string{"B", "A", "A"}}, "/")
-	if len(got) != 1 || !strings.Contains(got[0], "member of A, B") {
+	if len(got) != 2 || got[0] != noDefinitionsNotice || !strings.Contains(got[1], "member of A, B") {
 		t.Fatal(got)
 	}
 }

@@ -68,7 +68,7 @@ func TestGrepGoCommentsClosuresAndCR(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--grep", "outside"}, {"--grep", "absent"}, {"--grep", "^$"}} {
 		out, stderr, code := run(t, root, args...)
-		if code != 1 || out != "" || stderr != "" {
+		if code != 1 || out != "" || stderr != noMatchingDefinitionsNotice+"\n" {
 			t.Errorf("%v: %d %q %q", args, code, out, stderr)
 		}
 	}
@@ -264,7 +264,7 @@ func TestGrepBodyFlags(t *testing.T) {
 		}
 	}
 	out, stderr, code := run(t, root, "--grep", "absent", "--body")
-	if out != "" || stderr != notice || code != 1 {
+	if out != "" || stderr != notice+noMatchingDefinitionsNotice+"\n" || code != 1 {
 		t.Errorf("no match: %d %q %q", code, stderr, out)
 	}
 	out, stderr, code = run(t, root, "--grep", "[", "--body")
@@ -276,7 +276,7 @@ func TestGrepBodyFlags(t *testing.T) {
 		t.Errorf("limit notice: %d %q", code, stderr)
 	}
 	out, stderr, code = run(t, root, "a.py:99", "--grep", "hit", "--body")
-	if out != "" || code != 2 || !strings.HasPrefix(stderr, notice) || !strings.Contains(stderr, "line out of range") {
+	if out != "" || code != 2 || !strings.HasPrefix(stderr, notice) || !strings.Contains(stderr, "line out of range") || strings.Contains(stderr, noMatchingDefinitionsNotice) {
 		t.Errorf("range error: %d %q %q", code, stderr, out)
 	}
 }

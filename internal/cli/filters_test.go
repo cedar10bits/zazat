@@ -127,7 +127,7 @@ func TestLineRangeSelection(t *testing.T) {
 		t.Errorf("dedup %d %q", code, out)
 	}
 	_, err, code := run(t, root, "sub/b.ts:12", "sub/b.ts:9", "sub/b.ts:9")
-	want := "zazat: sub/b.ts:9: no enclosing definition\nzazat: sub/b.ts:12: no enclosing definition\n"
+	want := noDefinitionsNotice + "\nzazat: sub/b.ts:9: no enclosing definition\nzazat: sub/b.ts:12: no enclosing definition\n"
 	if code != 1 || err != want {
 		t.Errorf("notes %d %q", code, err)
 	}
@@ -226,7 +226,7 @@ func TestBodyCRRemoval(t *testing.T) {
 func TestRangeNoticesAndInvalidArgument(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package p\n" + strings.Repeat("\n", 20)})
 	_, err, code := run(t, root, "a.go:9-14", "a.go:9-10", "a.go:9", "a.go:9-14")
-	want := "zazat: a.go:9: no enclosing definition\nzazat: a.go:9-10: no enclosing definition\nzazat: a.go:9-14: no enclosing definition\n"
+	want := noDefinitionsNotice + "\nzazat: a.go:9: no enclosing definition\nzazat: a.go:9-10: no enclosing definition\nzazat: a.go:9-14: no enclosing definition\n"
 	if code != 1 || err != want {
 		t.Fatalf("%d %q", code, err)
 	}

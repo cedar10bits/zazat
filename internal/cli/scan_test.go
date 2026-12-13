@@ -86,7 +86,7 @@ func TestMinifiedAfterSourceFilters(t *testing.T) {
 		"no-match.js":   "function Wanted() { return '" + long + "'; }\n",
 	})
 	stdout, stderr, code := run(t, root, "--name", "^Wanted$", "--grep", "needle")
-	want := "zazat: skipped 1 minified file; use --include-minified to search them: admitted.js\n"
+	want := noMatchingDefinitionsNotice + "\nzazat: skipped 1 minified file; use --include-minified to search them: admitted.js\n"
 	if code != 1 || stdout != "" || stderr != want {
 		t.Errorf("code=%d stdout=%q stderr=%q, want notice %q", code, stdout, stderr, want)
 	}
@@ -103,7 +103,7 @@ func TestScanEmptyResults(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := project(t, map[string]string{"x.go": tc.src})
 			stdout, stderr, code := run(t, root, tc.args...)
-			if code != 1 || stdout != "" || stderr != "" {
+			if code != 1 || stdout != "" || stderr != noDefinitionsNotice+"\n" {
 				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 			}
 		})
