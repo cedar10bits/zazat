@@ -14,7 +14,7 @@
 go install .
 ```
 
-出力は既定では 1 定義 1 行の `path:start-end  [container] signature`。PATH がファイル 1 つならパスを省き、1 行の定義は `start` のみを出す。ディレクトリは再帰的に走査し、`.gitignore` と `.git/info/exclude` に従う。隠しファイルは `--hidden` で含める。走査中は平均行長が 1000 バイト以上の JavaScript・TypeScript ファイルを飛ばし、`--include-minified` で含める。
+出力は既定では 1 定義 1 行の `path:start-end  [container] signature`。PATH がファイル 1 つならパスを省き、1 行の定義は `start` のみを出す。ディレクトリは再帰的に走査し、`.gitignore` と `.git/info/exclude` に従う。走査中の symlink は飛ばす。辿るには symlink を PATH に指定する。`-g GLOB` は表示されるパスではなく、各 PATH からの相対パスに照合する glob で絞り込む（`zazat internal -g 'cli/*.go'`）。先頭が `!` なら除外。隠しファイルは `--hidden` で含める。走査中は平均行長が 1000 バイト以上の JavaScript・TypeScript ファイルを飛ばし、`--include-minified` で含める。
 
 ## 名前から探す
 
@@ -61,13 +61,13 @@ zazat internal/python/pyparse --in File
 
 ## 機械可読な出力と終了コード
 
-`--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。`--body` では `body`、`--grep` では `matches` が加わる。`jq` に渡すときは `--no-limit` を付ける。
+`--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。型注釈のあるフィールド・定数・変数では `declared_type`、`--body` では `body`、`--grep` では `matches`（行を省いたときは `matches_omitted` も）が加わる。`jq` に渡すときは `--no-limit` を付ける。
 
 | 終了コード | 意味 |
 | --- | --- |
 | 0 | 成功 |
 | 1 | 一致なし。stderr に `zazat: no definitions found`、`--grep` では `zazat: no definitions with matching lines` |
-| 2 | 使い方の誤り、読めない PATH、不正な行範囲 |
+| 2 | 使い方の誤り（空の PATH を含む）、読めない PATH、不正な行範囲。走査中に読めないファイルやディレクトリがあった場合も 2 で、他の結果を出力した後に stderr にエラーを出す |
 
 ## コーディングエージェントから使う
 

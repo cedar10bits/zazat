@@ -14,7 +14,7 @@ To build from source, clone the repository and run the following (Go 1.27 or lat
 go install .
 ```
 
-By default the output is one definition per line: `path:start-end  [container] signature`. When PATH is a single file the path is omitted, and a one-line definition prints only `start`. Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`. Hidden files are included with `--hidden`. JavaScript and TypeScript files whose average line length is 1000 bytes or more are skipped; `--include-minified` includes them.
+By default the output is one definition per line: `path:start-end  [container] signature`. When PATH is a single file the path is omitted, and a one-line definition prints only `start`. Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`. Symlinks met during a walk are skipped; name a symlink as PATH to follow it. `-g GLOB` filters by a glob matched against paths relative to each PATH, not the printed path (`zazat internal -g 'cli/*.go'`); a `!` prefix excludes. Hidden files are included with `--hidden`. JavaScript and TypeScript files whose average line length is 1000 bytes or more are skipped; `--include-minified` includes them.
 
 ## Find by name
 
@@ -61,13 +61,13 @@ zazat internal/python/pyparse --in File
 
 ## Machine-readable output and exit codes
 
-`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus `body` with `--body` and `matches` with `--grep`. Use `--no-limit` when piping to `jq`.
+`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus `declared_type` for a field, constant or variable with a type annotation, `body` with `--body`, and `matches` (with `matches_omitted` when lines were cut) with `--grep`. Use `--no-limit` when piping to `jq`.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
 | 1 | No match. stderr: `zazat: no definitions found`, or `zazat: no definitions with matching lines` with `--grep` |
-| 2 | Usage error, an unreadable PATH, or an invalid line range |
+| 2 | Usage error (including an empty PATH), an unreadable PATH, or an invalid line range. A file or directory that cannot be read during a walk also exits 2, after the other results are printed and with the error on stderr |
 
 ## Use from a coding agent
 

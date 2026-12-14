@@ -41,19 +41,20 @@ func helpText() string {
 Usage: zazat [PATH[:LINE[-END]]...] [OPTIONS]
 
 PATH is a file or directory (default "."); append :LINE[-END] to select a range.
-Directories are walked recursively, skipping hidden entries, .gitignore matches and minified JavaScript and TypeScript.
+Directories are walked recursively, skipping hidden entries, symlinks, .gitignore matches and minified JavaScript and TypeScript; name a symlink as PATH to follow it.
 Output is one definition per line:
   path:start-end  [container] signature
 For one file PATH, the path is omitted; a one-line definition uses start only.
 start is the declaration line (decorators included); --doc moves it to the doc comment.
 Container is omitted if absent, already printed, or known from --in or the signature.
 Definitions inside function bodies are omitted: they cannot be referenced by name from outside.
+Exit status: 0 found, 1 no match, 2 error; an unreadable file or directory met during a walk exits 2 after printing the other results.
 
 Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
                          fields are hidden by default; use -k field
       --sig REGEX        regexp matched against the signature
-  -g, --glob GLOB        path glob; '!...' excludes (repeatable)
+  -g, --glob GLOB        glob matched against paths relative to each PATH; '!...' excludes (repeatable)
       --max-depth N      maximum depth (1: direct children only)
       --hidden           also walk hidden files and directories (.git is always skipped)
       --include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)
