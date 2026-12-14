@@ -2,19 +2,30 @@
 
 [日本語](https://github.com/cedar10bits/zazat/blob/main/README.ja.md)
 
-A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown, across directories. Coding agents and people use it to locate a definition and read only the range they need, instead of grep followed by reading whole files. That cuts round trips and the amount of text read. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
+A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown, across directories. Coding agents and people use it to locate a definition and read only the range they need, instead of grep followed by reading whole files, which cuts round trips and the amount of text read. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
 
 Inspired by [zat](https://github.com/bglgwyng/zat), a code outline viewer for LLM coding agents. zazat is a separate Go program with its own parsers.
 
+## Install
+
 Download the archive for your OS and CPU from [GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it, and put `zazat` somewhere on your PATH.
 
-To build from source, clone the repository and run the following (Go 1.27 or later is required).
+To build from source with Go 1.27 or later, clone the repository and run the following.
 
 ```sh
 go install .
 ```
 
-By default the output is one definition per line: `path:start-end  [container] signature`. When PATH is a single file the path is omitted, and a one-line definition prints only `start`. Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`. Symlinks met during a walk are skipped; name a symlink as PATH to follow it. `-g GLOB` filters by a glob matched against paths relative to each PATH, not the printed path (`zazat internal -g 'cli/*.go'`); a `!` prefix excludes. Hidden files are included with `--hidden`. JavaScript and TypeScript files whose average line length is 1000 bytes or more are skipped; `--include-minified` includes them.
+## Output and walking
+
+By default the output is one definition per line: `path:start-end  [container] signature`.
+
+- When PATH is a single file the path is omitted, and a one-line definition prints only `start`.
+- Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`.
+- Symlinks met during a walk are skipped; name a symlink as PATH to follow it.
+- `-g GLOB` filters by a glob matched against paths relative to each PATH, not the printed path (`zazat internal -g 'cli/*.go'`); a `!` prefix excludes.
+- Hidden files are included with `--hidden`.
+- JavaScript and TypeScript files whose average line length is 1000 bytes or more are skipped; `--include-minified` includes them.
 
 ## Find by name
 
@@ -40,14 +51,18 @@ Matching lines are printed with line numbers under the innermost definition that
 - Matching lines outside any definition are not printed.
 - At most 10 lines per definition and 50 definitions, and a line longer than 1000 bytes is cut around its first match; lift all with `--no-limit`.
 - A field is the owner of a matching line only with `-k field` or `--in`; otherwise the line belongs to its type.
-- Read a definition's body with `PATH:LINE[-END]`. The line numbers in `--grep` output can be used.
+- To read a matching definition's body, use the next section.
+
+## Read a definition's body
+
+Read a definition's body with `PATH:LINE[-END]`, using a line number from `--grep` output.
 
 ```sh
-zazat internal/python/pyparse/parse.go --name '^Parse$' --body
+zazat internal/python/pyparse/parse.go:84 --body
 ```
 
 - `--body` prints at most 1000 lines and cuts a line longer than 1000 bytes, keeping its head; lift both limits with `--no-limit`.
-- A Python docstring is shown as its summary line only; `--doc` prints it in full.
+- A Python docstring is shown as its summary line only. `--doc` prints it in full and starts each range at the leading doc comment.
 
 ## List all members of a type
 
@@ -61,7 +76,13 @@ zazat internal/python/pyparse --in File
 
 ## Machine-readable output and exit codes
 
-`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus `declared_type` for a field, constant or variable with a type annotation, `body` (with `body_bytes_omitted`, the bytes removed from lines longer than 1000 bytes) with `--body`, and `matches` with `--grep`. `matches_omitted` counts matching lines left out beyond 10 per definition, and `text_bytes_omitted` in a match counts the bytes removed from its text. Use `--no-limit` when piping to `jq`.
+`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus:
+
+- `declared_type` for a field, constant or variable with a type annotation.
+- `body` with `--body`, and `body_bytes_omitted`, the bytes removed from lines longer than 1000 bytes, when any were removed.
+- `matches` with `--grep`. `matches_omitted` counts matching lines left out beyond 10 per definition, and `text_bytes_omitted` in a match counts the bytes removed from its text.
+
+Use `--no-limit` when piping to `jq`.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -104,7 +125,7 @@ Source: the [agent benchmark](https://github.com/cedar10bits/zazat/blob/main/ben
 | rg, grep | 75/85 | 477 | 5,598,986 | 2,157 | 5.96 |
 | rg, grep, zazat `ccb9fb0` | 85/85 | 277 | 3,527,391 | 851 | 2.60 |
 
-These are totals over all tasks, including incorrect runs. In per-language terms, adding zazat cut the cost to about 0.5 to 0.7 of the rg/grep-only cost for Go, Python and TypeScript, and to about 0.6 for Markdown. This is a single model with few repetitions per task.
+These are totals over all tasks, including incorrect runs. Per language, adding zazat cut the cost to about 0.5 to 0.7 of the rg/grep-only cost for all four corpora. This is a single model with few repetitions per task.
 
 ## License
 

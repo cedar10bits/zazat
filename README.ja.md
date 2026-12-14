@@ -2,19 +2,30 @@
 
 [English](https://github.com/cedar10bits/zazat/blob/main/README.md)
 
-ソースコードの定義（関数・メソッド・型・フィールド・定数・変数）と Markdown の見出しを、ディレクトリ横断で一覧・検索する CLI。コーディングエージェントや人が、grep してファイル全体を読む代わりに、定義を探して必要な範囲だけを読むために使う。往復と読む量が減る。対応言語は Go、Python、TypeScript、JavaScript、Markdown。
+ソースコードの定義（関数・メソッド・型・フィールド・定数・変数）と Markdown の見出しを、ディレクトリ横断で一覧・検索する CLI。コーディングエージェントや人が、grep してファイル全体を読む代わりに、定義を探して必要な範囲だけを読むために使い、往復と読む量が減る。対応言語は Go、Python、TypeScript、JavaScript、Markdown。
 
 [zat](https://github.com/bglgwyng/zat)（LLM コーディングエージェント向けのコードアウトラインビューア）に着想を得た。zazat は独自のパーサを持つ別個の Go 製プログラム。
 
+## インストール
+
 [GitHub Releases](https://github.com/cedar10bits/zazat/releases) からお使いの OS・CPU 向けのアーカイブをダウンロードし、展開した `zazat` を PATH の通った場所に置く。
 
-ソースからビルドする場合は、リポジトリを clone して次を実行する（Go 1.27 以上が必要）。
+ソースからビルドするには、Go 1.27 以上で、リポジトリを clone して次を実行する。
 
 ```sh
 go install .
 ```
 
-出力は既定では 1 定義 1 行の `path:start-end  [container] signature`。PATH がファイル 1 つならパスを省き、1 行の定義は `start` のみを出す。ディレクトリは再帰的に走査し、`.gitignore` と `.git/info/exclude` に従う。走査中の symlink は飛ばす。辿るには symlink を PATH に指定する。`-g GLOB` は表示されるパスではなく、各 PATH からの相対パスに照合する glob で絞り込む（`zazat internal -g 'cli/*.go'`）。先頭が `!` なら除外。隠しファイルは `--hidden` で含める。走査中は平均行長が 1000 バイト以上の JavaScript・TypeScript ファイルを飛ばし、`--include-minified` で含める。
+## 出力と走査
+
+出力は既定では 1 定義 1 行の `path:start-end  [container] signature`。
+
+- PATH がファイル 1 つならパスを省き、1 行の定義は `start` のみを出す。
+- ディレクトリは再帰的に走査し、`.gitignore` と `.git/info/exclude` に従う。
+- 走査中の symlink は飛ばす。辿るには symlink を PATH に指定する。
+- `-g GLOB` は表示されるパスではなく、各 PATH からの相対パスに照合する glob で絞り込む（`zazat internal -g 'cli/*.go'`）。先頭が `!` なら除外。
+- 隠しファイルは `--hidden` で含める。
+- 走査中は平均行長が 1000 バイト以上の JavaScript・TypeScript ファイルを飛ばし、`--include-minified` で含める。
 
 ## 名前から探す
 
@@ -23,7 +34,7 @@ zazat internal --name '^Extract' -k function,method
 ```
 
 - 正規表現は部分一致で、アンカーは自分で付ける。
-- `-k` を省くと field は出ない。出すには `-k field`。
+- `-k` を省くとフィールドは出ない。出すには `-k field`。
 - 関数本体の中のローカル定義は、外から名前で参照できないので出ない。ファイル全体を IIFE で囲んだ JS は何も出ない。
 - Python のメソッド内で代入される `self.x` は、`-k field` でクラスのフィールドとして表示できる。
 - 出力は 200 件まで。超えると stderr に省略した件数が出る。外すには `--limit N` か `--no-limit`。
@@ -39,15 +50,19 @@ zazat internal --grep 'Malformed'
 
 - 定義の外にある一致行は出ない。
 - 定義ごとに 10 行、定義は 50 件まで。1000 バイトを超える行は最初の一致の周りを残して切る。外すには `--no-limit`。
-- field は `-k field` か `--in` を指定したときだけ、一致行の帰属先になる。それ以外では型に帰属する。
-- 定義の本文は `PATH:LINE[-END]` で読む。`--grep` の出力の行番号を使える。
+- フィールドは `-k field` か `--in` を指定したときだけ、一致行の帰属先になる。それ以外では型に帰属する。
+- 一致した定義の本文を読むには、次の節を使う。
+
+## 定義の本文を読む
+
+定義の本文は `PATH:LINE[-END]` で読む。行番号には `--grep` の出力のものを使える。
 
 ```sh
-zazat internal/python/pyparse/parse.go --name '^Parse$' --body
+zazat internal/python/pyparse/parse.go:84 --body
 ```
 
 - `--body` は 1000 行まで。1000 バイトを超える行は先頭を残して切る。外すには `--no-limit`。
-- Python の docstring は要約行だけ。全文は `--doc`。
+- Python の docstring は要約行だけ。`--doc` で全文を出し、範囲の開始も先頭の doc コメントに移す。
 
 ## 型の全メンバーを見る
 
@@ -56,12 +71,18 @@ zazat internal/python/pyparse --in File
 ```
 
 - `--in` は container の完全一致。入れ子は `Outer.Inner`。
-- `-k` を省くと field を含む全種別が出る。メソッドだけなら `-k method`。
+- `-k` を省くとフィールドを含む全種別が出る。メソッドだけなら `-k method`。
 - 継承やトレイトを経由したメンバーは対象外。
 
 ## 機械可読な出力と終了コード
 
-`--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。型注釈のあるフィールド・定数・変数では `declared_type`、`--body` では `body`（1000 バイトを超える行から省いたバイト数があれば `body_bytes_omitted` も）、`--grep` では `matches` が加わる。`matches_omitted` は定義ごとに 10 行を超えて省いた一致行の数、一致行の `text_bytes_omitted` はその `text` から省いたバイト数。`jq` に渡すときは `--no-limit` を付ける。
+`--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。次が加わる。
+
+- `declared_type`: 型注釈のあるフィールド・定数・変数。
+- `body`: `--body` のとき。1000 バイトを超える行から省いたバイト数があれば `body_bytes_omitted` も。
+- `matches`: `--grep` のとき。`matches_omitted` は定義ごとに 10 行を超えて省いた一致行の数、一致行の `text_bytes_omitted` はその `text` から省いたバイト数。
+
+`jq` に渡すときは `--no-limit` を付ける。
 
 | 終了コード | 意味 |
 | --- | --- |
@@ -104,7 +125,7 @@ zazat internal/python/pyparse --in File
 | rg、grep | 75/85 | 477 | 5,598,986 | 2,157 | 5.96 |
 | rg、grep、zazat `ccb9fb0` | 85/85 | 277 | 3,527,391 | 851 | 2.60 |
 
-全課題の合計で、誤答の試行も含む。言語別では、zazat を加えた費用は rg・grep だけの場合に比べ、Go・Python・TypeScript でおよそ 0.5〜0.7 倍、Markdown で約 0.6 倍だった。単一モデルの測定で、課題ごとの反復数は少ない。
+全課題の合計で、誤答の試行も含む。言語別では、zazat を加えた費用は rg・grep だけの場合に比べ、4 つのコーパスすべてでおよそ 0.5〜0.7 倍だった。単一モデルの測定で、課題ごとの反復数は少ない。
 
 ## ライセンス
 
