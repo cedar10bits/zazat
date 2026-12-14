@@ -74,6 +74,29 @@ func TestAllWithoutAssignmentStartsEmpty(t *testing.T) {
 	}
 }
 
+func TestAllInvalidElementFallsBackToNames(t *testing.T) {
+	for _, value := range []string{`["public", dynamic]`, `[f"{dynamic}"]`} {
+		defs, err := New().Extract("a.py", []byte("__all__ = "+value+"\ndef public(): pass\ndef _private(): pass\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, d := range defs {
+			got[d.Name] = d.Exported
+		}
+		if !got["public"] || got["_private"] {
+			t.Errorf("%s: exported=%v", value, got)
+		}
+	}
+}
+
+func TestClassWithMissingBody(t *testing.T) {
+	defs, err := New().Extract("a.py", []byte("class Missing:\ndef after(): pass\n"))
+	if !errors.Is(err, definition.ErrSyntax) || len(defs) != 2 || defs[0].Name != "Missing" || defs[1].Name != "after" {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
 func TestAllReassignmentResets(t *testing.T) {
 	e := New()
 	src := "__all__ = [\"a\"]\n__all__ += [\"b\"]\n__all__ = [\"c\"]\ndef a(): pass\ndef b(): pass\ndef c(): pass\n"
@@ -219,6 +242,11 @@ func TestTripleQuoteRecoveryInBrackets(t *testing.T) {
 		{"decorator", "@dec(\"\"\"x)\ndef f(): pass", []span{{"f", 1, 2}}},
 		{"base class and suite", "class C(Base[\"\"\":\n    x = 1\nclass D: pass", []span{{"C", 1, 2}, {"C.x", 2, 2}, {"D", 3, 3}}},
 		{"suite at EOF", "def f(a=f\"\"\"{x:\n    pass\n", []span{{"f", 1, 2}}},
+		{"comment before suite", "def f(a=\"\"\":\n    # note\n    pass\ndef g(): pass\n", []span{{"f", 1, 3}, {"g", 4, 4}}},
+		{"unindented continuation", "def f(a=\"\"\":\ntext\ndef g(): pass\n", []span{{"f", 1, 2}, {"g", 3, 3}}},
+		{"comment at EOF", "def f(a=\"\"\":\n# note", []span{{"f", 1, 2}}},
+		{"spaces at EOF", "def f(a=\"\"\":\n   ", []span{{"f", 1, 2}}},
+		{"no newline", "def f(a=\"\"\"", []span{{"f", 1, 1}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			defs, err := New().Extract("recovery.py", []byte(tt.src))

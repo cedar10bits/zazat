@@ -8,7 +8,24 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cedar10bits/zazat/internal/definition"
 )
+
+func TestSortResultsStableWithinLine(t *testing.T) {
+	defs := []result{
+		{Definition: &definition.Definition{Path: "b.go", StartLine: 1, Name: "b"}},
+		{Definition: &definition.Definition{Path: "a.go", StartLine: 3, Name: "first"}},
+		{Definition: &definition.Definition{Path: "a.go", StartLine: 1, Name: "early"}},
+		{Definition: &definition.Definition{Path: "a.go", StartLine: 3, Name: "second"}},
+	}
+	sortResults(defs)
+	for i, want := range []string{"early", "first", "second", "b"} {
+		if defs[i].Name != want {
+			t.Errorf("position %d: got %s, want %s", i, defs[i].Name, want)
+		}
+	}
+}
 
 func TestMinified(t *testing.T) {
 	for _, tc := range []struct {

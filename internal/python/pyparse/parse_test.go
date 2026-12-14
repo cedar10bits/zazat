@@ -37,6 +37,7 @@ func TestIdentifierTokens(t *testing.T) {
 	}{
 		{"変数 é e\u0301 ℘ a·b a\u0E33", []Kind{Name, Name, Name, Name, Name, Name}, []string{"変数", "é", "e\u0301", "℘", "a·b", "a\u0E33"}},
 		{"€ x€ \xff \u037A \u0E33", []Kind{Error, Name, Error, Error, Error, Error}, []string{"€", "x", "€", "\xff", "\u037A", "\u0E33"}},
+		{"\uFC5E", []Kind{Error}, []string{"\uFC5E"}},
 	} {
 		f := new(Parser).lex([]byte(tt.src))
 		var kinds []Kind
@@ -171,6 +172,60 @@ func TestTypeAliasOnSharedLine(t *testing.T) {
 	body := f.Root.Stmts[0].Body
 	if f.Malformed || len(body.Stmts) != 3 || body.Stmts[1].Kind != TypeAlias || f.Text(body.Stmts[1].Name) != "Alias" {
 		t.Fatalf("body=%+v malformed=%t", body, f.Malformed)
+	}
+}
+
+func TestDeepSuiteRecovery(t *testing.T) {
+	var src strings.Builder
+	for i := range 515 {
+		src.WriteString(strings.Repeat(" ", i) + "if x:\n")
+	}
+	src.WriteString(strings.Repeat(" ", 515) + "hidden = 1\nafter = 2\n")
+	f := mustParse(t, []byte(src.String()))
+	if !f.Malformed || len(f.Root.Stmts) != 2 || f.Text(f.Root.Stmts[1].Tokens[0]) != "after" {
+		t.Fatalf("root=%+v malformed=%t", f.Root, f.Malformed)
+	}
+}
+
+func TestMalformedAssignmentAndInlineSuite(t *testing.T) {
+	for _, src := range []string{"a, *b, *c = values\n", "(a, b): int = values\n", "if x: def f(): pass\n", "type Alias[T]\n"} {
+		if f := mustParse(t, []byte(src)); !f.Malformed {
+			t.Errorf("expected malformed input: %q", src)
+		}
+	}
+}
+
+func TestInterpolationEscapesAndBrackets(t *testing.T) {
+	for _, tc := range []struct {
+		src       string
+		malformed bool
+	}{{"f\"{(x]}\"", true}, {"f\"{x + \\\n 1}\"", false}, {`f"\N{unfinished"`, true}} {
+		f := mustParse(t, []byte("x = "+tc.src+"\n"))
+		if len(f.Root.Stmts) != 1 || f.Malformed != tc.malformed {
+			t.Errorf("%q: root=%+v malformed=%t", tc.src, f.Root, f.Malformed)
+		}
+	}
+}
+
+func TestInvalidStringPrefixTokens(t *testing.T) {
+	f := mustParse(t, []byte("x = q'hello'\n"))
+	ts := f.Root.Stmts[0].Tokens
+	if len(ts) != 4 || ts[2].Kind != Name || f.Text(ts[2]) != "q" || ts[3].Kind != String || f.Text(ts[3]) != "'hello'" {
+		t.Fatalf("tokens=%+v", ts)
+	}
+}
+
+func TestParenthesizedAndInvalidAssignmentTargets(t *testing.T) {
+	for _, tc := range []struct {
+		src       string
+		malformed bool
+	}{
+		{"(name) = 1\n", false}, {"(name, 1) = values\n", true},
+	} {
+		f := mustParse(t, []byte(tc.src))
+		if f.Malformed != tc.malformed {
+			t.Errorf("%q: malformed=%t", tc.src, f.Malformed)
+		}
 	}
 }
 

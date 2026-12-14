@@ -87,6 +87,30 @@ func TestParameterPropertySignatureSkipsDecorators(t *testing.T) {
 	t.Errorf("x not found: %+v", defs)
 }
 
+func TestConstructorWithAccessibilityModifier(t *testing.T) {
+	src := "class A {\n  private constructor(public value: number) {}\n}\n"
+	defs, err := extractorFor(t, "a.ts").Extract("a.ts", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range defs {
+		if d.Name == "value" {
+			if d.Signature != "public value: number" {
+				t.Errorf("value = %+v", d)
+			}
+			return
+		}
+	}
+	t.Fatalf("value not found: %+v", defs)
+}
+
+func TestUnterminatedTemplateEndingAtNewline(t *testing.T) {
+	defs, err := extractorFor(t, "a.ts").Extract("a.ts", []byte("const value = `unterminated\n"))
+	if !errors.Is(err, definition.ErrSyntax) || len(defs) != 1 || defs[0].Name != "value" || defs[0].EndLine != 1 {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
 func TestMultiLineLiteralStaysOnOneLine(t *testing.T) {
 	cases := map[string]string{
 		"a.ts": "function f(x = `a\nb`): void {}\n",
@@ -176,6 +200,8 @@ function overloaded(x) { return x; }
 class A {
   /** @private */
   method() {}
+  /** @readonly */
+  callback = () => 1;
 }
 `
 	before, err := NewJavaScript().Extract("a.js", []byte(src))
@@ -194,7 +220,7 @@ class A {
 	for i := range before {
 		before[i].DocStartLine = before[i].StartLine
 	}
-	if err != nil || len(after) != 7 || !reflect.DeepEqual(before, after) {
+	if err != nil || len(after) != 8 || !reflect.DeepEqual(before, after) {
 		t.Fatalf("with docs=%+v\nwithout docs=%+v\nerr=%v", before, after, err)
 	}
 }

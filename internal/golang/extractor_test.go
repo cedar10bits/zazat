@@ -173,6 +173,35 @@ func TestAdjacentAnonymousTypesAndTrailingComment(t *testing.T) {
 	}
 }
 
+func TestTrailingCommentAtEOF(t *testing.T) {
+	defs, err := New().Extract("a.go", []byte("package p\nfunc F() {}\n// trailing"))
+	if err != nil || len(defs) != 1 || defs[0].Name != "F" || defs[0].EndLine != 2 {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
+func TestSingleLineAnonymousTypeInMultilineSignature(t *testing.T) {
+	src := "package p\nfunc F(\n x struct{ X int },\n y interface{ M() },\n) {}\n"
+	defs, err := New().Extract("a.go", []byte(src))
+	if err != nil || len(defs) != 1 || defs[0].Signature != "func F(x struct{ X int }, y interface{ M() })" {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
+func TestRawStringWithCarriageReturnInSignature(t *testing.T) {
+	defs, err := New().Extract("a.go", []byte("package p\nfunc F(x [len(`a\rb`)]int) {}\n"))
+	if err != nil || len(defs) != 1 || defs[0].Signature != "func F(x [len(…)]int)" {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
+func TestUnterminatedRawStringInSignature(t *testing.T) {
+	defs, err := New().Extract("a.go", []byte("package p\nfunc F(x [len(`unterminated"))
+	if !errors.Is(err, definition.ErrSyntax) || len(defs) != 1 || defs[0].Name != "F" {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
 func TestInvalidUTF8InSignature(t *testing.T) {
 	src := "package a\nfunc Before() {}\nfunc Broken(x [\xff]int) {}\n"
 	defs, err := New().Extract("a.go", []byte(src))

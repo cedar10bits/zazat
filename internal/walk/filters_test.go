@@ -39,6 +39,20 @@ func TestGlobRules(t *testing.T) {
 	}
 }
 
+func TestGlobValidation(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		valid   bool
+	}{
+		{`file\*.go`, true}, {`[*].go`, true}, {`[abc]/*.go`, true}, {`[abc/*.go`, false}, {`abc\`, false},
+	} {
+		_, err := NewFilter(-1, []string{tc.pattern}, false)
+		if (err == nil) != tc.valid {
+			t.Errorf("pattern %q: error=%v", tc.pattern, err)
+		}
+	}
+}
+
 func TestLinePathsRootOrder(t *testing.T) {
 	root := repo(t, map[string]string{"a.go": "", "a.go:foo": "", "nested/b.go": ""})
 	p, errs := Prepare(root, []string{"a.go:foo:7:column", "a.go:2", "nested"}, goOnly)
