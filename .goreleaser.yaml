@@ -1,0 +1,29 @@
+version: 2
+
+before:
+  hooks:
+    - sh -c 'd=$(mktemp -d) && for t in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -trimpath -o "$d/${t%/*}-${t#*/}" . || { rm -rf "$d"; exit 1; }; done; scripts/third-party-licenses.sh THIRD_PARTY_LICENSES "$d"/*; rc=$?; rm -rf "$d"; exit $rc'
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    mod_timestamp: '{{ .CommitTimestamp }}'
+    ldflags:
+      - -s -w -X github.com/cedar10bits/zazat/internal/cli.version={{.Version}}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_LICENSES
+
+release:
+  prerelease: auto

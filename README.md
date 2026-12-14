@@ -2,6 +2,10 @@
 
 A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown across directories. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
 
+Download the archive for your OS and CPU from [GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it, and put `zazat` somewhere on your PATH.
+
+To build from source, clone the repository and run the following (Go 1.27 or later is required).
+
 ```sh
 go install .
 ```
@@ -51,3 +55,7 @@ zazat internal/python/pyparse --in File
 - Without `-k`, all kinds including fields are shown. For methods only, use `-k method`.
 - Members reached through inheritance or traits are not included.
 - Exit status is 1 when no match is found.
+
+## License
+
+MIT. Release archives include `THIRD_PARTY_LICENSES`, which collects the licenses of the dependencies and of Go itself.
