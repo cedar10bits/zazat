@@ -16,7 +16,7 @@ zazat internal --name '^Extract' -k function,method
 
 - The regular expression is an unanchored match; add anchors yourself.
 - Without `-k`, fields are not shown. Use `-k field` to show them.
-- Local definitions inside function bodies are not printed.
+- Local definitions inside function bodies are not printed, because they cannot be referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
 - A Python `self.x` assigned inside a method can be shown as a class field with `-k field`.
 - Output stops at 200 definitions; a notice on stderr gives the number omitted. Lift the limit with `--limit N` or `--no-limit`.
 - Bodies are not printed. Add `--body`.

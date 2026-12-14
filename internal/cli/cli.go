@@ -47,6 +47,7 @@ Output is one definition per line:
 For one file PATH, the path is omitted; a one-line definition uses start only.
 start is the declaration line (decorators included); --doc moves it to the doc comment.
 Container is omitted if absent, already printed, or known from --in or the signature.
+Definitions inside function bodies are omitted: they cannot be referenced by name from outside.
 
 Options:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
