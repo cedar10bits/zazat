@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -110,7 +111,7 @@ func TestLineRangeSelection(t *testing.T) {
 		{[]string{"sub/b.ts:5", "-g", "!*"}, "method()", "", 0},
 		{[]string{"sub/b.ts:5", "--lang", "go"}, "", "method", 1},
 		{[]string{"sub/b.ts:1:import { x } from \"../../lib/x\";"}, "class C", "", 0},
-		{[]string{"sub/b.ts:foo:7"}, "no such file", "", 2},
+		{[]string{"sub/b.ts:foo:7"}, "to search by name", "", 2},
 		{[]string{"sub/b.ts:0"}, "invalid line range", "", 2},
 		{[]string{"sub/b.ts:5-3"}, "invalid line range", "", 2},
 		{[]string{"sub:1"}, "lines can only be specified for files", "", 2},
@@ -134,14 +135,12 @@ func TestLineRangeSelection(t *testing.T) {
 }
 
 func TestLinePathsAndFormats(t *testing.T) {
-	root := project(t, map[string]string{"a.ts": "function outer() {\n  return 1;\n}\n", "a.ts:7": "function literal() {}\n", "name:part.ts": "function colon() {}\n"})
+	root := project(t, map[string]string{"a.ts": "function outer() {\n  return 1;\n}\n"})
 	for _, tc := range []struct {
 		args []string
 		want string
 		code int
 	}{
-		{[]string{"a.ts:7"}, "unsupported file type", 2},
-		{[]string{"name:part.ts:1:4"}, "function colon", 0},
 		{[]string{"a.ts:2: text", "--body"}, "return 1;", 0},
 		{[]string{"a.ts:2", "--json", "--body"}, `"body":"function outer() {\n  return 1;\n}"`, 0},
 		{[]string{"a.ts:200"}, "line out of range", 2},
@@ -151,6 +150,24 @@ func TestLinePathsAndFormats(t *testing.T) {
 		if code != tc.code || !strings.Contains(out+err, tc.want) {
 			t.Errorf("%v: %d %q %q", tc.args, code, out, err)
 		}
+	}
+}
+
+func TestLinePathsWithLiteralColons(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reserves colons in file names for alternate data streams")
+	}
+	root := project(t, map[string]string{
+		"a.ts": "function outer() {}\n", "a.ts:7": "function literal() {}\n",
+		"name:part.ts": "function colon() {}\n",
+	})
+	out, err, code := run(t, root, "a.ts:7")
+	if code != 2 || !strings.Contains(err, "unsupported file type") {
+		t.Errorf("a.ts:7: %d %q %q", code, out, err)
+	}
+	out, err, code = run(t, root, "name:part.ts:1:4")
+	if code != 0 || !strings.Contains(out, "function colon") {
+		t.Errorf("name:part.ts:1:4: %d %q %q", code, out, err)
 	}
 }
 
@@ -172,21 +189,26 @@ func TestRawLineSuffixAndCleanedPaths(t *testing.T) {
 		"a.go": "package p\nfunc A() {}\n", "x.go": "package p\nfunc Right() {}\n",
 		"target/x.go": "package p\nfunc WrongSymlink() {}\n", "target/dir/placeholder": "",
 	})
-	if err := os.Symlink(filepath.Join(root, "target", "dir"), filepath.Join(root, "link")); err != nil {
-		t.Skip(err)
-	}
 	for _, tc := range []struct{ path, want, absent string }{
 		{"sub/b.go:4:see ../../s.go:2", "func B", "Wrong"},
 		{"sub/b.go:4:cd x/..:1", "func B", "lines can only"},
 		{"nodir/../a.go", "func A", ""},
 		{"a.go/", "func A", ""},
-		{"link/../x.go", "func Right", "WrongSymlink"},
 	} {
 		out, err, code := run(t, root, tc.path)
 		if code != 0 || !strings.Contains(out, tc.want) || (tc.absent != "" && strings.Contains(out+err, tc.absent)) {
 			t.Errorf("%s: %d %q %q", tc.path, code, out, err)
 		}
 	}
+	t.Run("symlink", func(t *testing.T) {
+		if err := os.Symlink(filepath.Join(root, "target", "dir"), filepath.Join(root, "link")); err != nil {
+			t.Skip(err)
+		}
+		out, err, code := run(t, root, "link/../x.go")
+		if code != 0 || !strings.Contains(out, "func Right") || strings.Contains(out+err, "WrongSymlink") {
+			t.Errorf("link/../x.go: %d %q %q", code, out, err)
+		}
+	})
 }
 
 func TestLineErrorsContinueAndSort(t *testing.T) {

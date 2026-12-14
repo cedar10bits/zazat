@@ -7,15 +7,15 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
-
 	"github.com/cedar10bits/zazat/internal/definition"
+	"github.com/cedar10bits/zazat/internal/gitignore"
 )
 
 // ArgError describes a PATH argument that cannot be processed. Arg is its
@@ -107,16 +107,29 @@ func Prepare(cwd string, args []string, supported func(path string) bool) (*Plan
 }
 
 // rawAbsolute avoids filepath.Join collapsing x/.. across a symlink.
+// Windows root-relative (\x) and drive-relative (C:x) paths are not
+// filepath.IsAbs; resolve them against cwd's volume rather than joining onto cwd.
 func rawAbsolute(cwd, path string) string {
-	if !filepath.IsAbs(path) {
-		return cwd + string(filepath.Separator) + path
+	switch {
+	case filepath.IsAbs(path):
+		return path
+	case filepath.VolumeName(path) != "":
+		if vol := filepath.VolumeName(path); strings.EqualFold(vol, filepath.VolumeName(cwd)) {
+			return cwd + string(filepath.Separator) + path[len(vol):]
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
+		return path
+	case path != "" && os.IsPathSeparator(path[0]):
+		return filepath.VolumeName(cwd) + path
 	}
-	return path
+	return cwd + string(filepath.Separator) + path
 }
 
 func parseArg(cwd, arg string, supported func(string) bool) (root, *ArgError) {
 	raw := rawAbsolute(cwd, arg)
-	_, rawErr := os.Stat(raw)
+	_, rawErr := statArg(raw)
 	abs := filepath.Clean(raw)
 	var lines []definition.LineRange
 	if rawErr != nil {
@@ -129,7 +142,7 @@ func parseArg(cwd, arg string, supported func(string) bool) (root, *ArgError) {
 				continue
 			}
 			candidate := rawAbsolute(cwd, arg[:i])
-			st, e := os.Stat(candidate)
+			st, e := statArg(candidate)
 			if e != nil {
 				continue
 			}
@@ -151,7 +164,7 @@ func parseArg(cwd, arg string, supported func(string) bool) (root, *ArgError) {
 			break
 		}
 	}
-	info, err := os.Stat(abs)
+	info, err := statArg(abs)
 	if err != nil {
 		return root{}, &ArgError{Arg: abs, Missing: errors.Is(err, fs.ErrNotExist), Err: unwrapPathError(err)}
 	}
@@ -199,7 +212,7 @@ func NewFilter(maxDepth int, globs []string, hidden bool) (Filter, error) {
 	return f, nil
 }
 
-// A single filepath.Match over the whole pattern can miss bad syntax after a
+// A single path.Match over the whole pattern can miss bad syntax after a
 // '*', so each chunk is checked separately.
 func validateGlob(pattern string) error {
 	start := 0
@@ -224,13 +237,13 @@ func validateGlob(pattern string) error {
 			if c == '*' && inClass {
 				continue
 			}
-			if _, err := filepath.Match(pattern[start:i], ""); err != nil {
+			if _, err := path.Match(pattern[start:i], ""); err != nil {
 				return err
 			}
 			start = i + 1
 		}
 	}
-	_, err := filepath.Match(pattern[start:], "")
+	_, err := path.Match(pattern[start:], "")
 	return err
 }
 
@@ -404,5 +417,5 @@ func readPatterns(path string, domain []string) []gitignore.Pattern {
 	return out
 }
 
-// go-git's filepath.Match recognizes "[^" rather than Git's "[!" negation.
+// path.Match recognizes "[^" rather than Git's "[!" negation.
 func normalizePattern(pattern string) string { return strings.ReplaceAll(pattern, "[!", "[^") }

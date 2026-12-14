@@ -751,6 +751,9 @@ func TestRejectedArgumentPaths(t *testing.T) {
 }
 
 func TestIOErrorPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot deny read access on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
 	}
@@ -803,6 +806,9 @@ func TestSyntaxErrorOnlyFileStillExitsByOutput(t *testing.T) {
 }
 
 func TestUnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot deny read access on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
 	}

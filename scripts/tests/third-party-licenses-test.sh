@@ -39,6 +39,7 @@ grep -q 'BIGCORP MIT' "$tmp/out"
 grep -q 'BIGCORP NOTICE' "$tmp/out"
 grep -q 'PLAIN COPYING' "$tmp/out"
 grep -q 'github.com/BigCorp/lib v1.0.0: NOTICE' "$tmp/out"
+grep -Fxq 'internal/gitignore/LICENSE' "$tmp/out"
 if grep -q 'example.com/shim' "$tmp/out"; then exit 1; fi
 
 deps "$remote_dep"

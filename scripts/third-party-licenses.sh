@@ -1,12 +1,13 @@
 #!/bin/bash
 # Usage: third-party-licenses.sh OUTPUT BINARY...
-# Bundles the Go toolchain license and the license/NOTICE files of every module linked into any BINARY.
+# Bundles licenses for the Go toolchain, linked modules, and in-repo third-party code.
 set -euo pipefail
 [[ $# -ge 2 ]] || { echo "usage: $0 OUTPUT BINARY..." >&2; exit 2; }
 out=$1
 shift
 cache=$(go env GOMODCACHE)
 goroot=$(go env GOROOT)
+repo=$(cd "$(dirname "$0")/.." && pwd)
 
 section() {
   printf '================================================================\n%s\n================================================================\n\n' "$1"
@@ -40,6 +41,11 @@ done < <(printf '%s\n' "$buildinfo" | awk -F'\t' '
   $2 == "dep" { flush(); if ($5 != "") print $3 "\t" $4 "\t" $5; else pending = $3 "\t" $4 "\t" }
   $2 == "=>" { if ($3 !~ /^\.\.?\//) pending = $3 "\t" $4 "\t" $5; else pending = ""; flush() }
   END { flush() }' | LC_ALL=C sort -u)
+
+for file in "$repo"/internal/*/LICENSE; do
+  [[ -f $file ]] || continue
+  section "${file#"$repo"/}" "$file" >> "$tmp"
+done
 
 chmod 644 "$tmp"
 mv "$tmp" "$out"

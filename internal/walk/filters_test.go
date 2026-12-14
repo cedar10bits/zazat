@@ -2,6 +2,7 @@ package walk
 
 import (
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -10,11 +11,12 @@ import (
 )
 
 func TestGlobRules(t *testing.T) {
-	root := repo(t, map[string]string{".gitignore": "ignored.go\n", "a.go": "", "a_test.go": "", "ignored.go": "", "sub/b.go": "", "sub/c_test.go": ""})
+	root := repo(t, map[string]string{".gitignore": "ignored.go\n", "a.go": "", "a_test.go": "", "b[1].go": "", "ignored.go": "", "sub/b.go": "", "sub/c_test.go": ""})
 	cases := []struct{ globs, args, want []string }{
-		{[]string{"*.go"}, []string{"."}, []string{"a.go", "a_test.go", "sub/b.go", "sub/c_test.go"}},
-		{[]string{"*.go", "!*_test.go", "a_test.go"}, []string{"."}, []string{"a.go", "a_test.go", "sub/b.go"}},
-		{[]string{"!sub/"}, []string{"."}, []string{"a.go", "a_test.go"}},
+		{[]string{"*.go"}, []string{"."}, []string{"a.go", "a_test.go", "b[1].go", "sub/b.go", "sub/c_test.go"}},
+		{[]string{"*.go", "!*_test.go", "a_test.go"}, []string{"."}, []string{"a.go", "a_test.go", "b[1].go", "sub/b.go"}},
+		{[]string{"!sub/"}, []string{"."}, []string{"a.go", "a_test.go", "b[1].go"}},
+		{[]string{`b\[1].go`}, []string{"."}, []string{"b[1].go"}},
 		{[]string{"!*"}, []string{"a.go"}, []string{"a.go"}},
 		{[]string{"ignored.go"}, []string{"."}, nil},
 	}
@@ -54,10 +56,13 @@ func TestGlobValidation(t *testing.T) {
 }
 
 func TestLinePathsRootOrder(t *testing.T) {
-	root := repo(t, map[string]string{"a.go": "", "a.go:foo": "", "nested/b.go": ""})
+	root := repo(t, map[string]string{"a.go": "", "nested/b.go": ""})
+	if runtime.GOOS != "windows" {
+		write(t, root, map[string]string{"a.go:foo": ""})
+	}
 	p, errs := Prepare(root, []string{"a.go:foo:7:column", "a.go:2", "nested"}, goOnly)
-	if len(errs) == 0 || p != nil {
-		t.Fatal("unsupported colon prefix should fail")
+	if len(errs) != 1 || p != nil || errs[0].Missing != (runtime.GOOS == "windows") {
+		t.Fatalf("invalid colon prefix: plan=%v, errors=%v", p, errs)
 	}
 	p, errs = Prepare(root, []string{"a.go:2", "nested"}, goOnly)
 	if len(errs) > 0 {

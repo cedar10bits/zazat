@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -213,6 +214,9 @@ func TestArgumentErrors(t *testing.T) {
 }
 
 func TestUnreadableDirectoryIsReportedAndSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot deny read access on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
 	}
@@ -237,12 +241,12 @@ func TestUnreadableDirectoryIsReportedAndSkipped(t *testing.T) {
 }
 
 func TestFiltersAndLineArguments(t *testing.T) {
-	root := repo(t, map[string]string{"a.go": "package p", "a_test.go": "package p", "sub/b.go": "package p", "colon:part.go": "package p"})
+	root := repo(t, map[string]string{"a.go": "package p", "a_test.go": "package p", "sub/b.go": "package p"})
 	filter, err := NewFilter(1, []string{"!.*", "!*_test.go"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, errs := Prepare(root, []string{".", "colon:part.go:2:4"}, goOnly)
+	plan, errs := Prepare(root, []string{".", "a.go:2:4"}, goOnly)
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
@@ -253,11 +257,55 @@ func TestFiltersAndLineArguments(t *testing.T) {
 		}
 		got = append(got, filepath.Base(p))
 	})
-	expect(t, got, "a.go", "colon:part.go")
+	expect(t, got, "a.go")
 	for _, glob := range []string{"!", "[", "{a,b}"} {
 		if _, err := NewFilter(-1, []string{glob}, false); err == nil {
 			t.Errorf("accepted %q", glob)
 		}
+	}
+}
+
+func TestLiteralColonFileInWalk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reserves colons in file names for alternate data streams")
+	}
+	root := repo(t, map[string]string{"colon:part.go": "package p"})
+	plan, errs := Prepare(root, []string{".", "colon:part.go:2:4"}, goOnly)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	var got []string
+	werrs := plan.Walk(goOnly, Filter{maxDepth: -1}, func(p string, lines []definition.LineRange) {
+		if lines != nil {
+			t.Errorf("%s: got lines %v, want whole file", p, lines)
+		}
+		got = append(got, filepath.Base(p))
+	})
+	if len(werrs) != 0 {
+		t.Fatal(werrs)
+	}
+	expect(t, got, "colon:part.go")
+}
+
+func TestWindowsLineArgumentWithAlternateDataStream(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("this test requires Windows alternate data streams")
+	}
+	root := repo(t, map[string]string{"a.go": "package p"})
+	file := filepath.Join(root, "a.go")
+	stream := file + ":7"
+	if err := os.WriteFile(stream, []byte("alternate stream"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, errs := Prepare(root, []string{stream}, goOnly)
+	if len(errs) != 0 {
+		t.Fatal(errs[0].Err)
+	}
+	if len(plan.roots) != 1 || plan.roots[0].abs != file {
+		t.Fatalf("got roots %v, want %s", plan.roots, file)
+	}
+	if got, want := plan.roots[0].lines, (definition.LineRange{Start: 7, End: 7}); len(got) != 1 || got[0] != want {
+		t.Errorf("got lines %v, want %v", got, want)
 	}
 }
 
@@ -272,5 +320,42 @@ func TestPlanExplicit(t *testing.T) {
 		if got := plan.Explicit(filepath.Join(root, path)); got != want {
 			t.Errorf("Explicit(%q) = %t, want %t", path, got, want)
 		}
+	}
+}
+
+func TestRawAbsolute(t *testing.T) {
+	cwd := t.TempDir()
+	sep := string(filepath.Separator)
+	if got, want := rawAbsolute(cwd, "a/../b.go"), cwd+sep+"a/../b.go"; got != want {
+		t.Errorf("relative = %q, want %q", got, want)
+	}
+	if got, want := rawAbsolute(cwd, ""), cwd+sep; got != want {
+		t.Errorf("empty = %q, want %q", got, want)
+	}
+	if got := rawAbsolute(cwd, filepath.Join(cwd, "x")); got != filepath.Join(cwd, "x") {
+		t.Errorf("absolute = %q", got)
+	}
+}
+
+func TestWindowsRootAndDriveRelativePaths(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("root-relative and drive-relative paths exist only on Windows")
+	}
+	root := repo(t, map[string]string{"src/a.go": "package p"})
+	vol := filepath.VolumeName(root)
+	want := filepath.Join(root, "src", "a.go")
+	for name, arg := range map[string]string{
+		"root-relative":  strings.TrimPrefix(want, vol),
+		"drive-relative": vol + filepath.Join("src", "a.go"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan, errs := Prepare(root, []string{arg}, goOnly)
+			if errs != nil {
+				t.Fatal(errs[0].Err)
+			}
+			if !plan.Explicit(want) {
+				t.Errorf("%q did not resolve to %q", arg, want)
+			}
+		})
 	}
 }
