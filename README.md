@@ -1,6 +1,10 @@
 # zazat
 
-A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown across directories. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
+[日本語](https://github.com/cedar10bits/zazat/blob/main/README.ja.md)
+
+A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown, across directories. Coding agents and people use it to locate a definition and read only the range they need, instead of grep followed by reading whole files. That cuts round trips and the amount of text read. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
+
+Inspired by [zat](https://github.com/bglgwyng/zat), a code outline viewer for LLM coding agents. zazat is a separate Go program with its own parsers.
 
 Download the archive for your OS and CPU from [GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it, and put `zazat` somewhere on your PATH.
 
@@ -28,7 +32,7 @@ zazat internal --name '^Extract' -k function,method
 ## Read definitions from matching lines
 
 ```sh
-zazat internal --grep 'Collapse'
+zazat internal --grep 'Malformed'
 ```
 
 Matching lines are printed with line numbers under the innermost definition that contains them. Matching is purely textual and includes comments.
@@ -54,7 +58,52 @@ zazat internal/python/pyparse --in File
 - `--in` matches the container exactly. Nested types are `Outer.Inner`.
 - Without `-k`, all kinds including fields are shown. For methods only, use `-k method`.
 - Members reached through inheritance or traits are not included.
-- Exit status is 1 when no match is found.
+
+## Machine-readable output and exit codes
+
+`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus `body` with `--body` and `matches` with `--grep`. Use `--no-limit` when piping to `jq`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | No match. stderr: `zazat: no definitions found`, or `zazat: no definitions with matching lines` with `--grep` |
+| 2 | Usage error, an unreadable PATH, or an invalid line range |
+
+## Use from a coding agent
+
+Paste this into an agent instructions file such as `AGENTS.md` or `CLAUDE.md`.
+
+````markdown
+- When the goal is locating a specific definition or getting a structural
+  overview, outline first, then Read only the ranges you need. For `.cjs
+  .cts .go .js .jsx .markdown .md .mjs .mts .py .pyi .ts .tsx`, search with
+  `zazat`, which lists definitions with line ranges, in place of grep:
+  `zazat [PATH[:LINE[-END]]...] [--in TYPE] [-k function,method,type,field,constant,variable,heading] [--name RE] [--sig RE] [--exported] [--max-depth N] [--body|--numbered-body|--grep RE] [--no-limit]`
+  PATH is a file or directory (walked recursively; default `.`), and
+  `PATH:LINE` returns the definition enclosing that line. `-k` takes a
+  comma-separated list and `--in` an exact name; fields are listed only with
+  `-k field`, or `--in` without `-k`. Narrow with `--name` when you know the
+  definition's name, adding `--in` when you also know its container type. To
+  find a token inside definitions, use `--grep` instead of printing their
+  bodies. Answer from the `--grep` headers and matching lines when they are
+  evidence enough; read the relevant range only when conditions or
+  surrounding context are missing. When you need source, add `--body`
+  (`--numbered-body` to cite lines) in the first query, and never copy its
+  `... docstring lines N-M omitted` marker into an edit. Read `zazat --help`
+  only when you need something the synopsis lacks. Skip this when the whole
+  file must be read anyway.
+````
+
+## Benchmark
+
+Source: the [agent benchmark](https://github.com/cedar10bits/zazat/blob/main/bench/agent/README.md) (with reproduction steps). Claude Code with `claude-sonnet-5-5` solved 17 source-exploration tasks, 5 runs each per tool set, with `zazat` usage described in the prompt when it was available. Measured on an Apple M2, started 2026-12-12. Corpora: Go 1.27.5 standard library, CPython v3.15.3 `Lib/`, the TypeScript v6.0.3 compiler, and rust-lang/book (`nostarch-third-printing`). A run is correct when its answer equals ground truth derived from a syntax tree (or a Markdown lexer) and the exit code is 0.
+
+| Tools | Correct | Calls | Input tokens | Wall time (s) | Cost (USD) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rg, grep | 75/85 | 477 | 5,598,986 | 2,157 | 5.96 |
+| rg, grep, zazat `ccb9fb0` | 85/85 | 277 | 3,527,391 | 851 | 2.60 |
+
+These are totals over all tasks, including incorrect runs. In per-language terms, adding zazat cut the cost to about 0.5 to 0.7 of the rg/grep-only cost for Go, Python and TypeScript, and to about 0.6 for Markdown. This is a single model with few repetitions per task.
 
 ## License
 
