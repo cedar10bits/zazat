@@ -3,7 +3,6 @@
 package walk
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -390,15 +389,13 @@ func dirPatterns(dir string, domain []string) []gitignore.Pattern {
 }
 
 func readPatterns(path string, domain []string) []gitignore.Pattern {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
 	var out []gitignore.Pattern
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSuffix(sc.Text(), "\r")
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

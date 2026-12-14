@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/cedar10bits/zazat/internal/definition"
@@ -79,4 +80,10 @@ func TestOutsideRepoDoesNotReadExclude(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, map[string]string{".gitignore": "local.go\n", "local.go": "", "visible.go": "", "sub/.gitignore": "skip.go\n", "sub/skip.go": "", "sub/ok.go": ""})
 	expect(t, collect(t, root), "sub/ok.go", "visible.go")
+}
+
+func TestIgnoreFileLongLineKeepsLaterPatterns(t *testing.T) {
+	long := "#" + strings.Repeat("x", 70*1024)
+	root := repo(t, map[string]string{".gitignore": long + "\nskip.go\n", "skip.go": "", "ok.go": ""})
+	expect(t, collect(t, root), "ok.go")
 }
