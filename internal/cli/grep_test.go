@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -302,4 +303,59 @@ func TestGrepErrorsAndParsing(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Errorf("unmatched files are not parsed: %d %q", code, stderr)
 	}
+}
+
+func TestGrepLongLine(t *testing.T) {
+	a := strings.Repeat("a", 2000)
+	line := "\ts := \"" + a + "hit" + a + "\""
+	root := project(t, map[string]string{"a.go": "package p\nfunc A() {\n" + line + "\n}\nfunc B() {\n" + line + "\n}\n"})
+	window := "[... 1509 bytes omitted (--no-limit)]" + a[:498] + "hit" + a[:499] + "[... 1502 bytes omitted (--no-limit)]"
+	out, stderr, code := run(t, root, "--grep", "hit", "--name", "^A$")
+	if code != 0 || stderr != clipNotice(1) {
+		t.Errorf("text: %d %q", code, stderr)
+	}
+	expectLines(t, out, "a.go:2-4  func A()", "3\t"+window)
+	out, stderr, _ = run(t, root, "--grep", "hit", "--json")
+	var row struct{ Matches []jsonMatch }
+	if err := json.Unmarshal([]byte(lines(out)[0]), &row); err != nil || stderr != clipNotice(2) ||
+		!reflect.DeepEqual(row.Matches, []jsonMatch{{match{3, window}, 3011}}) ||
+		!strings.Contains(out, `omitted (--no-limit)]","text_bytes_omitted":3011}]`) {
+		t.Errorf("json: %v %q %s", err, stderr, out)
+	}
+	out, stderr, _ = run(t, root, "--grep", "hit", "--name", "^A$", "--no-limit")
+	if stderr != "" || !strings.Contains(out, "3\t"+line+"\n") {
+		t.Errorf("no limit: %q", stderr)
+	}
+	out, _, _ = run(t, root, "--grep", "hit", "--json", "--no-limit")
+	if strings.Contains(out, "text_bytes_omitted") {
+		t.Error("json no limit reports omitted bytes")
+	}
+	_, stderr, _ = run(t, root, "--grep", "hit", "--limit", "1", "--body")
+	if want := "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies\n" +
+		"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit (fields need -k field)\n" +
+		clipNotice(1); stderr != want {
+		t.Errorf("notice order: %q", stderr)
+	}
+}
+
+func TestGrepLongLineSharedExtents(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\ntype T struct {\n\tF, G int // " + strings.Repeat("a", 1500) + " hit\n}\n"})
+	out, stderr, _ := run(t, root, "--grep", "hit", "-k", "field")
+	if stderr != clipNotice(1) || strings.Count(out, "bytes omitted") != 1 {
+		t.Errorf("text: %q %q", stderr, out)
+	}
+	_, stderr, _ = run(t, root, "--grep", "hit", "-k", "field", "--json")
+	if stderr != clipNotice(2) {
+		t.Errorf("json: %q", stderr)
+	}
+}
+
+func TestGrepLongLineCRLFIgnoreCase(t *testing.T) {
+	a := strings.Repeat("a", 2000)
+	root := project(t, map[string]string{"a.go": "package p\r\nfunc A() {\r\n\ts := \"" + a + "hit" + a + "\"\r\n}\r\n"})
+	out, stderr, code := run(t, root, "--grep", "HIT", "-i")
+	if code != 0 || stderr != clipNotice(1) {
+		t.Errorf("%d %q", code, stderr)
+	}
+	expectLines(t, out, "a.go:2-4  func A()", "3\t[... 1509 bytes omitted (--no-limit)]"+a[:498]+"hit"+a[:499]+"[... 1502 bytes omitted (--no-limit)]")
 }

@@ -38,7 +38,7 @@ zazat internal --grep 'Malformed'
 一致した行を、行番号付きでそれを囲む最も内側の定義の下に出す。字面だけを照合し、コメントも対象になる。
 
 - 定義の外にある一致行は出ない。
-- 定義ごとに 10 行、定義は 50 件まで。外すには `--no-limit`。
+- 定義ごとに 10 行、定義は 50 件まで。1000 バイトを超える行は最初の一致の周りを残して切る。外すには `--no-limit`。
 - field は `-k field` か `--in` を指定したときだけ、一致行の帰属先になる。それ以外では型に帰属する。
 - 定義の本文は `PATH:LINE[-END]` で読む。`--grep` の出力の行番号を使える。
 
@@ -46,7 +46,7 @@ zazat internal --grep 'Malformed'
 zazat internal/python/pyparse/parse.go --name '^Parse$' --body
 ```
 
-- `--body` は 1000 行まで。外すには `--no-limit`。
+- `--body` は 1000 行まで。1000 バイトを超える行は先頭を残して切る。外すには `--no-limit`。
 - Python の docstring は要約行だけ。全文は `--doc`。
 
 ## 型の全メンバーを見る
@@ -61,7 +61,7 @@ zazat internal/python/pyparse --in File
 
 ## 機械可読な出力と終了コード
 
-`--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。型注釈のあるフィールド・定数・変数では `declared_type`、`--body` では `body`、`--grep` では `matches`（行を省いたときは `matches_omitted` も）が加わる。`jq` に渡すときは `--no-limit` を付ける。
+`--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。型注釈のあるフィールド・定数・変数では `declared_type`、`--body` では `body`（1000 バイトを超える行から省いたバイト数があれば `body_bytes_omitted` も）、`--grep` では `matches` が加わる。`matches_omitted` は定義ごとに 10 行を超えて省いた一致行の数、一致行の `text_bytes_omitted` はその `text` から省いたバイト数。`jq` に渡すときは `--no-limit` を付ける。
 
 | 終了コード | 意味 |
 | --- | --- |
@@ -89,9 +89,10 @@ zazat internal/python/pyparse --in File
   evidence enough; read the relevant range only when conditions or
   surrounding context are missing. When you need source, add `--body`
   (`--numbered-body` to cite lines) in the first query, and never copy its
-  `... docstring lines N-M omitted` marker into an edit. Read `zazat --help`
-  only when you need something the synopsis lacks. Skip this when the whole
-  file must be read anyway.
+  `... docstring lines N-M omitted` marker, or a line cut with a
+  `[... N bytes omitted (--no-limit)]` marker, into an edit. Read `zazat
+  --help` only when you need something the synopsis lacks. Skip this when
+  the whole file must be read anyway.
 ````
 
 ## ベンチマーク

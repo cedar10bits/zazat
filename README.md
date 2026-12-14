@@ -38,7 +38,7 @@ zazat internal --grep 'Malformed'
 Matching lines are printed with line numbers under the innermost definition that contains them. Matching is purely textual and includes comments.
 
 - Matching lines outside any definition are not printed.
-- At most 10 lines per definition and 50 definitions; lift both with `--no-limit`.
+- At most 10 lines per definition and 50 definitions, and a line longer than 1000 bytes is cut around its first match; lift all with `--no-limit`.
 - A field is the owner of a matching line only with `-k field` or `--in`; otherwise the line belongs to its type.
 - Read a definition's body with `PATH:LINE[-END]`. The line numbers in `--grep` output can be used.
 
@@ -46,7 +46,7 @@ Matching lines are printed with line numbers under the innermost definition that
 zazat internal/python/pyparse/parse.go --name '^Parse$' --body
 ```
 
-- `--body` prints at most 1000 lines; lift the limit with `--no-limit`.
+- `--body` prints at most 1000 lines and cuts a line longer than 1000 bytes, keeping its head; lift both limits with `--no-limit`.
 - A Python docstring is shown as its summary line only; `--doc` prints it in full.
 
 ## List all members of a type
@@ -61,7 +61,7 @@ zazat internal/python/pyparse --in File
 
 ## Machine-readable output and exit codes
 
-`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus `declared_type` for a field, constant or variable with a type annotation, `body` with `--body`, and `matches` (with `matches_omitted` when lines were cut) with `--grep`. Use `--no-limit` when piping to `jq`.
+`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus `declared_type` for a field, constant or variable with a type annotation, `body` (with `body_bytes_omitted`, the bytes removed from lines longer than 1000 bytes) with `--body`, and `matches` with `--grep`. `matches_omitted` counts matching lines left out beyond 10 per definition, and `text_bytes_omitted` in a match counts the bytes removed from its text. Use `--no-limit` when piping to `jq`.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -89,9 +89,10 @@ Paste this into an agent instructions file such as `AGENTS.md` or `CLAUDE.md`.
   evidence enough; read the relevant range only when conditions or
   surrounding context are missing. When you need source, add `--body`
   (`--numbered-body` to cite lines) in the first query, and never copy its
-  `... docstring lines N-M omitted` marker into an edit. Read `zazat --help`
-  only when you need something the synopsis lacks. Skip this when the whole
-  file must be read anyway.
+  `... docstring lines N-M omitted` marker, or a line cut with a
+  `[... N bytes omitted (--no-limit)]` marker, into an edit. Read `zazat
+  --help` only when you need something the synopsis lacks. Skip this when
+  the whole file must be read anyway.
 ````
 
 ## Benchmark

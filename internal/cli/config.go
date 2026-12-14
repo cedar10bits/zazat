@@ -90,7 +90,7 @@ func parseConfig(args []string) (config, error) {
 	body := fs.Bool("body", false, "print each definition's source below its line")
 	numberedBody := fs.Bool("numbered-body", false, "print each definition's source with line numbers (implies --body)")
 	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
-	noLimit := fs.Bool("no-limit", false, "remove the definition, body and matching-line limits")
+	noLimit := fs.Bool("no-limit", false, "remove the definition, body, matching-line and line-length limits")
 
 	if err := fs.Parse(args); err != nil {
 		return config{}, err

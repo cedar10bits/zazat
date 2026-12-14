@@ -34,6 +34,7 @@ const defaultLimit = 200
 const defaultBodyLimit = 1000
 const defaultMatchLimit = 10
 const defaultGrepLimit = 50
+const defaultLineBytes = 1000
 
 func helpText() string {
 	return `zazat - list and search source definitions
@@ -69,13 +70,14 @@ Options:
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
       --doc              start ranges at the leading doc comment and print docstrings in full
-      --body             print each definition's source below its line (` + strconv.Itoa(defaultBodyLimit) + ` lines max)
+      --body             print each definition's source below its line (` + strconv.Itoa(defaultBodyLimit) + ` lines max, ` + strconv.Itoa(defaultLineBytes) + ` bytes per line)
       --numbered-body    print each definition's source with line numbers (implies --body)
       --grep REGEX       print matching source lines, numbered, under their innermost definition
-                         (` + strconv.Itoa(defaultMatchLimit) + ` lines per definition, ` + strconv.Itoa(defaultBodyLimit) + ` lines max; lines outside every listed definition are not printed)
+                         (` + strconv.Itoa(defaultMatchLimit) + ` lines per definition, ` + strconv.Itoa(defaultBodyLimit) + ` lines max, ` + strconv.Itoa(defaultLineBytes) + ` bytes per line;
+                         lines outside every listed definition are not printed)
                          body flags are ignored with a notice
       --limit N          maximum number of definitions, 1 or more (default ` + strconv.Itoa(defaultLimit) + `; ` + strconv.Itoa(defaultGrepLimit) + ` with --grep)
-      --no-limit         remove the definition, body and matching-line limits
+      --no-limit         remove the definition, body, matching-line and line-length limits
   -h, --help             show this help
       --version          show the version
 
@@ -127,7 +129,7 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		}
 	})
 	o.ambiguity = ambiguity.notice()
-	o.cut, o.capped = sink.counts()
+	o.cut, o.capped, o.clipped = sink.counts()
 	if err := out.Flush(); err != nil {
 		fmt.Fprintf(stderr, "zazat: write: %v\n", err)
 		return 2

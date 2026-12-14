@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -257,15 +258,67 @@ func TestBodyCRLFOutsideWorkingDirectory(t *testing.T) {
 	expectLines(t, out, "2-4  func A()", "// Doc.", "func A() {", "}")
 }
 
+func clipNotice(n int) string {
+	noun := "lines"
+	if n == 1 {
+		noun = "line"
+	}
+	return fmt.Sprintf("zazat: lines cut at 1000 bytes; %d %s shown without full text; use PATH:LINE --body --no-limit for full lines\n", n, noun)
+}
+
 func TestBodyLongSourceLine(t *testing.T) {
 	comment := "// " + strings.Repeat("a", 70_000)
+	clipped := comment[:1000] + "[... 69003 bytes omitted (--no-limit)]"
 	root := project(t, map[string]string{"a.go": "package p\n" + comment + "\nfunc A() {}\n"})
-	out, stderr, code := run(t, root, "--body", "--doc")
-	if code != 0 || stderr != "" {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
+	for _, tc := range []struct {
+		args         []string
+		want, notice string
+	}{
+		{[]string{"--body"}, "a.go:2-3  func A()\n" + clipped + "\nfunc A() {}\n", clipNotice(1)},
+		{[]string{"--numbered-body"}, "a.go:2-3  func A()\n2\t" + clipped + "\n3\tfunc A() {}\n", clipNotice(1)},
+		{[]string{"--body", "--no-limit"}, "a.go:2-3  func A()\n" + comment + "\nfunc A() {}\n", ""},
+	} {
+		out, stderr, code := run(t, root, append(tc.args, "--doc")...)
+		if code != 0 || stderr != tc.notice || out != tc.want {
+			t.Errorf("%v: code=%d stderr=%q, got %d bytes, want %d", tc.args, code, stderr, len(out), len(tc.want))
+		}
 	}
-	if want := "a.go:2-3  func A()\n" + comment + "\nfunc A() {}\n"; out != want {
-		t.Errorf("body differs from source, got %d bytes, want %d", len(out), len(want))
+	out, stderr, code := run(t, root, "--body", "--doc", "--json")
+	var row struct {
+		Body             string
+		BodyBytesOmitted int `json:"body_bytes_omitted"`
+	}
+	if err := json.Unmarshal([]byte(out), &row); err != nil || code != 0 || stderr != clipNotice(1) ||
+		row.Body != clipped+"\nfunc A() {}" || row.BodyBytesOmitted != 69003 {
+		t.Errorf("json: %v %d %q %d", err, code, stderr, row.BodyBytesOmitted)
+	}
+	out, _, _ = run(t, root, "--body", "--doc", "--json", "--no-limit")
+	if strings.Contains(out, "body_bytes_omitted") || !strings.Contains(out, comment+`\nfunc A() {}"`) {
+		t.Error("json --no-limit body differs from source")
+	}
+}
+
+func TestBodyLongLineCRLF(t *testing.T) {
+	long := strings.Repeat("a", 1100)
+	root := project(t, map[string]string{"a.go": "package p\r\nfunc A() {\r\n\t// " + long + "\r\n}\r\n"})
+	out, stderr, code := run(t, root, "--body")
+	if code != 0 || stderr != clipNotice(1) {
+		t.Errorf("%d %q", code, stderr)
+	}
+	expectLines(t, out, "a.go:2-4  func A()", "func A() {", "\t// "+long[:996]+"[... 104 bytes omitted (--no-limit)]", "}")
+}
+
+func TestBodyLongLineInSharedRange(t *testing.T) {
+	field := "\tF int // " + strings.Repeat("a", 1500)
+	root := project(t, map[string]string{"a.go": "package p\ntype T struct {\n" + field + "\n}\n"})
+	out, stderr, code := run(t, root, "-k", "type,field", "--body")
+	if code != 0 || stderr != clipNotice(1) {
+		t.Errorf("text: %d %q", code, stderr)
+	}
+	expectLines(t, out, "a.go:2-4  type T struct", "type T struct {", field[:1000]+"[... 510 bytes omitted (--no-limit)]", "}", "", "a.go:3  F int")
+	_, stderr, _ = run(t, root, "-k", "type,field", "--body", "--json")
+	if stderr != clipNotice(2) {
+		t.Errorf("json: %q", stderr)
 	}
 }
 
@@ -770,12 +823,12 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, symlinks, .gitignore matches and minified JavaScript and TypeScript; name a symlink as PATH to follow it.", "glob matched against paths relative to each PATH", "an unreadable file or directory met during a walk exits 2", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10 lines per definition, 1000 lines max;", "(default 200; 50 with --grep)", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Definitions inside function bodies are omitted: they cannot be referenced by name from outside.", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, symlinks, .gitignore matches and minified JavaScript and TypeScript; name a symlink as PATH to follow it.", "glob matched against paths relative to each PATH", "an unreadable file or directory met during a walk exits 2", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10 lines per definition, 1000 lines max, 1000 bytes per line;", "(default 200; 50 with --grep)", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Definitions inside function bodies are omitted: they cannot be referenced by name from outside.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}
 		}
-		bodyHelp := "\n      --body             print each definition's source below its line (1000 lines max)\n" +
+		bodyHelp := "\n      --body             print each definition's source below its line (1000 lines max, 1000 bytes per line)\n" +
 			"      --numbered-body    print each definition's source with line numbers (implies --body)\n"
 		if !strings.Contains(stdout, bodyHelp) {
 			t.Errorf("%s: help lacks adjacent body options", flag)

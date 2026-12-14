@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cedar10bits/zazat/internal/definition"
 )
@@ -83,20 +85,94 @@ func bodyLines(d definition.Definition, format lineFormat, source [][]byte) []bo
 	return lines
 }
 
+// clipLine keeps at most defaultLineBytes of line, centred on [start, end) or
+// from start when the span is longer, marks each omitted side and returns
+// the number of omitted bytes. A line the markers would not shorten is
+// returned whole.
+func clipLine(line string, start, end int) (string, int) {
+	const limit = defaultLineBytes
+	if len(line) <= limit {
+		return line, 0
+	}
+	s := start
+	if end-start < limit {
+		s = max(start-(limit-(end-start))/2, 0)
+	}
+	e := s + limit
+	if e > len(line) {
+		e = len(line)
+		s = e - limit
+	}
+	for range utf8.UTFMax - 1 {
+		if s > 0 && !utf8.RuneStart(line[s]) {
+			s++
+		}
+		if e < len(line) && !utf8.RuneStart(line[e]) {
+			e--
+		}
+	}
+	var b strings.Builder
+	if s > 0 {
+		b.WriteString(omittedMarker(s))
+	}
+	b.WriteString(line[s:e])
+	if e < len(line) {
+		b.WriteString(omittedMarker(len(line) - e))
+	}
+	if b.Len() >= len(line) {
+		return line, 0
+	}
+	return b.String(), s + len(line) - e
+}
+
+func omittedMarker(n int) string {
+	noun := " bytes"
+	if n == 1 {
+		noun = " byte"
+	}
+	return "[... " + strconv.Itoa(n) + noun + " omitted (--no-limit)]"
+}
+
 type sink interface {
 	write(defs []result, src []byte)
-	counts() (cut, capped int)
+	counts() (cut, capped, clipped int)
 }
 
 type outputState struct {
-	format                 lineFormat
-	noLimit                bool
-	remaining, cut, capped int
-	line                   []byte
+	format                          lineFormat
+	noLimit                         bool
+	re                              *regexp.Regexp
+	remaining, cut, capped, clipped int
+	line                            []byte
 }
 
-func (s *outputState) counts() (int, int) {
-	return s.cut, s.capped
+func (s *outputState) counts() (int, int, int) {
+	return s.cut, s.capped, s.clipped
+}
+
+func (s *outputState) clipBody(line bodyLine) (string, int) {
+	if s.noLimit || line.row == 0 {
+		return line.text, 0
+	}
+	return s.count(clipLine(line.text, 0, 0))
+}
+
+func (s *outputState) count(text string, omitted int) (string, int) {
+	if omitted > 0 {
+		s.clipped++
+	}
+	return text, omitted
+}
+
+func (s *outputState) clipMatch(text string) (string, int) {
+	if s.noLimit || len(text) <= defaultLineBytes {
+		return text, 0
+	}
+	var start, end int
+	if loc := s.re.FindStringIndex(text); loc != nil {
+		start, end = loc[0], loc[1]
+	}
+	return s.count(clipLine(text, start, end))
 }
 
 type definitionWriter struct {
@@ -140,7 +216,8 @@ func (w *definitionWriter) write(defs []result, src []byte) {
 				}
 				fmt.Fprint(out, "\t")
 			}
-			fmt.Fprintln(out, line.text)
+			text, _ := w.clipBody(line)
+			fmt.Fprintln(out, text)
 			printedEnd = line.end
 			w.remaining--
 		}
@@ -182,7 +259,8 @@ func (w *matchWriter) write(defs []result, _ []byte) {
 			w.capped++
 		}
 		for _, m := range d.matches[:show] {
-			fmt.Fprintf(out, "%d\t%s\n", m.Line, m.Text)
+			text, _ := w.clipMatch(m.Text)
+			fmt.Fprintf(out, "%d\t%s\n", m.Line, text)
 		}
 		w.remaining -= show
 		if omitted > 0 && shown != nil {
@@ -196,22 +274,23 @@ func (w *matchWriter) write(defs []result, _ []byte) {
 }
 
 type jsonDefinition struct {
-	Kind           definition.Kind `json:"kind"`
-	Subkind        string          `json:"subkind"`
-	Name           string          `json:"name"`
-	Container      *string         `json:"container"`
-	QualifiedName  string          `json:"qualified_name"`
-	Signature      *string         `json:"signature,omitempty"`
-	DeclaredType   string          `json:"declared_type,omitempty"`
-	Exported       bool            `json:"exported"`
-	Language       string          `json:"language"`
-	Path           string          `json:"path"`
-	StartLine      int             `json:"start_line"`
-	EndLine        int             `json:"end_line"`
-	DocStartLine   int             `json:"doc_start_line"`
-	Body           *string         `json:"body,omitempty"`
-	Matches        []match         `json:"matches,omitempty"`
-	MatchesOmitted int             `json:"matches_omitted,omitempty"`
+	Kind             definition.Kind `json:"kind"`
+	Subkind          string          `json:"subkind"`
+	Name             string          `json:"name"`
+	Container        *string         `json:"container"`
+	QualifiedName    string          `json:"qualified_name"`
+	Signature        *string         `json:"signature,omitempty"`
+	DeclaredType     string          `json:"declared_type,omitempty"`
+	Exported         bool            `json:"exported"`
+	Language         string          `json:"language"`
+	Path             string          `json:"path"`
+	StartLine        int             `json:"start_line"`
+	EndLine          int             `json:"end_line"`
+	DocStartLine     int             `json:"doc_start_line"`
+	Body             *string         `json:"body,omitempty"`
+	BodyBytesOmitted int             `json:"body_bytes_omitted,omitempty"`
+	Matches          []jsonMatch     `json:"matches,omitempty"`
+	MatchesOmitted   int             `json:"matches_omitted,omitempty"`
 }
 
 type jsonWriter struct {
@@ -240,7 +319,9 @@ func (w *jsonWriter) write(defs []result, src []byte) {
 			if noLimit || len(lines) <= w.remaining {
 				parts := make([]string, len(lines))
 				for i, line := range lines {
-					parts[i] = line.text
+					var omitted int
+					parts[i], omitted = w.clipBody(line)
+					j.BodyBytesOmitted += omitted
 				}
 				body := strings.Join(parts, "\n")
 				j.Body = &body
@@ -256,7 +337,7 @@ func (w *jsonWriter) write(defs []result, src []byte) {
 			matches = matches[:defaultMatchLimit]
 		}
 		if n := len(matches); noLimit || n <= w.remaining {
-			j.Matches = matches
+			j.Matches = w.clipMatches(matches)
 			j.MatchesOmitted = omitted
 			w.remaining -= n
 			if omitted > 0 {
@@ -269,8 +350,23 @@ func (w *jsonWriter) write(defs []result, src []byte) {
 	}
 }
 
+type jsonMatch struct {
+	match
+	TextBytesOmitted int `json:"text_bytes_omitted,omitempty"`
+}
+
+func (w *jsonWriter) clipMatches(matches []match) []jsonMatch {
+	out := make([]jsonMatch, len(matches))
+	for i, m := range matches {
+		var omitted int
+		m.Text, omitted = w.clipMatch(m.Text)
+		out[i] = jsonMatch{m, omitted}
+	}
+	return out
+}
+
 func newSink(out io.Writer, cfg config) sink {
-	state := outputState{format: cfg.format, noLimit: cfg.noLimit, remaining: defaultBodyLimit}
+	state := outputState{format: cfg.format, noLimit: cfg.noLimit, re: cfg.opts.grep, remaining: defaultBodyLimit}
 	switch {
 	case cfg.jsonOutput:
 		enc := json.NewEncoder(out)

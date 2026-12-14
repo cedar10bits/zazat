@@ -85,6 +85,7 @@ func (a *ambiguityTracker) notice() string {
 
 type outcome struct {
 	total, shown, capped, cut  int
+	clipped                    int
 	opts                       *options
 	grepBodyNotice, fieldsHint bool
 	ambiguity                  string
@@ -141,6 +142,13 @@ func notices(o outcome, res scanResult, cwd string) []string {
 		fmt.Fprintf(&out, "zazat: matching lines cut at %d lines; %d definitions shown without all matching lines; narrow with PATH, --kind, --name or --grep, or use --no-limit\n", defaultBodyLimit, cut)
 	default:
 		fmt.Fprintf(&out, "zazat: bodies cut at %d lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n", defaultBodyLimit, cut)
+	}
+	if o.clipped > 0 {
+		noun := "lines"
+		if o.clipped == 1 {
+			noun = "line"
+		}
+		fmt.Fprintf(&out, "zazat: lines cut at %d bytes; %d %s shown without full text; use PATH:LINE --body --no-limit for full lines\n", defaultLineBytes, o.clipped, noun)
 	}
 	switch {
 	case opts.in != "" && total == 0 && !res.inExists && len(res.inMembers) > 0:

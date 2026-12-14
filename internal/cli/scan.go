@@ -124,7 +124,7 @@ func matchLines(re *regexp.Regexp, src []byte) []match {
 	for i, line := range lines {
 		line = bytes.TrimSuffix(line, []byte("\r"))
 		if re.Match(line) {
-			matches = append(matches, match{i + 1, string(line)})
+			matches = append(matches, match{Line: i + 1, Text: string(line)})
 		}
 	}
 	return matches
