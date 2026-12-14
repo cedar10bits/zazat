@@ -1294,3 +1294,13 @@ func TestMarkdownDottedContainer(t *testing.T) {
 		expectLines(t, out, tc.want...)
 	}
 }
+
+func TestEmptyPathIsUsageError(t *testing.T) {
+	root := project(t, map[string]string{"a.go": userSrc})
+	for _, args := range [][]string{{""}, {"a.go", ""}} {
+		stdout, stderr, code := run(t, root, args...)
+		if code != 2 || stdout != "" || stderr != "zazat: PATH must not be empty\n" {
+			t.Errorf("%q: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 
 	"github.com/spf13/pflag"
 
@@ -96,6 +97,10 @@ func parseConfig(args []string) (config, error) {
 	}
 	if *showVersion {
 		return config{showVersion: true}, nil
+	}
+
+	if slices.Contains(fs.Args(), "") {
+		return config{}, fmt.Errorf("PATH must not be empty")
 	}
 
 	if fs.Changed("limit") {
