@@ -242,7 +242,7 @@ func TestUnreadableDirectoryIsReportedAndSkipped(t *testing.T) {
 
 func TestFiltersAndLineArguments(t *testing.T) {
 	root := repo(t, map[string]string{"a.go": "package p", "a_test.go": "package p", "sub/b.go": "package p"})
-	filter, err := NewFilter(1, []string{"!.*", "!*_test.go"}, false)
+	filter, err := NewFilter(1, []string{"!.*", "!*_test.go"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestFiltersAndLineArguments(t *testing.T) {
 	})
 	expect(t, got, "a.go")
 	for _, glob := range []string{"!", "[", "{a,b}"} {
-		if _, err := NewFilter(-1, []string{glob}, false); err == nil {
+		if _, err := NewFilter(-1, []string{glob}, false, false); err == nil {
 			t.Errorf("accepted %q", glob)
 		}
 	}

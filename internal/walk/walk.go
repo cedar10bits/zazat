@@ -190,11 +190,12 @@ type Filter struct {
 	patterns []gitignore.Pattern
 	positive bool
 	hidden   bool
+	noIgnore bool
 }
 
 // NewFilter validates globs and sets the traversal depth; -1 means unlimited.
-func NewFilter(maxDepth int, globs []string, hidden bool) (Filter, error) {
-	f := Filter{maxDepth: maxDepth, hidden: hidden}
+func NewFilter(maxDepth int, globs []string, hidden, noIgnore bool) (Filter, error) {
+	f := Filter{maxDepth: maxDepth, hidden: hidden, noIgnore: noIgnore}
 	for _, glob := range globs {
 		pattern := strings.TrimPrefix(glob, "!")
 		if strings.Trim(pattern, "/") == "" || strings.ContainsAny(pattern, "{}") {
@@ -298,7 +299,10 @@ func compareEntries(a, b fs.DirEntry) int {
 }
 
 func walkDir(start string, supported func(string) bool, filter Filter, send func(string)) []error {
-	repo := repoRoot(start)
+	repo := ""
+	if !filter.noIgnore {
+		repo = repoRoot(start)
+	}
 	var inherited []gitignore.Pattern
 	if repo != "" {
 		rel, _ := filepath.Rel(repo, start)
@@ -322,7 +326,9 @@ func walkDir(start string, supported func(string) bool, filter Filter, send func
 		}
 		rel, _ := filepath.Rel(base, dir)
 		domain := splitRel(rel)
-		patterns = append(patterns[:len(patterns):len(patterns)], dirPatterns(dir, domain)...)
+		if !filter.noIgnore {
+			patterns = append(patterns[:len(patterns):len(patterns)], dirPatterns(dir, domain)...)
+		}
 		matcher := gitignore.NewMatcher(patterns)
 		entries, err := os.ReadDir(dir)
 		if err != nil {

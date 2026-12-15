@@ -74,6 +74,7 @@ func parseConfig(args []string) (config, error) {
 	globs := fs.StringArrayP("glob", "g", nil, "path glob")
 	showVersion := fs.Bool("version", false, "show the version")
 	hidden := fs.Bool("hidden", false, "walk hidden entries")
+	noIgnore := fs.Bool("no-ignore", false, "do not apply .gitignore or .git/info/exclude")
 	includeMinified := fs.Bool("include-minified", false, "also parse minified JavaScript and TypeScript")
 	maxDepth := fs.Int("max-depth", -1, "maximum depth")
 	jsonOutput := fs.Bool("json", false, "JSON Lines")
@@ -118,7 +119,7 @@ func parseConfig(args []string) (config, error) {
 	if fs.Changed("max-depth") && *maxDepth < 0 {
 		return config{}, fmt.Errorf("--max-depth must be non-negative")
 	}
-	filter, err := walk.NewFilter(*maxDepth, *globs, *hidden)
+	filter, err := walk.NewFilter(*maxDepth, *globs, *hidden, *noIgnore)
 	if err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}

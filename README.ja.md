@@ -21,7 +21,7 @@ go install .
 出力は既定では 1 定義 1 行の `path:start-end  [container] signature`。
 
 - PATH がファイル 1 つならパスを省き、1 行の定義は `start` のみを出す。
-- ディレクトリは再帰的に走査し、`.gitignore` と `.git/info/exclude` に従う。
+- ディレクトリは再帰的に走査し、`.gitignore` と `.git/info/exclude` に従う。`--no-ignore` で無効にする（`--hidden` は含まない）。
 - 走査中の symlink は飛ばす。辿るには symlink を PATH に指定する。
 - `-g GLOB` は表示されるパスではなく、各 PATH からの相対パスに照合する glob で絞り込む（`zazat internal -g 'cli/*.go'`）。先頭が `!` なら除外。
 - 隠しファイルは `--hidden` で含める。

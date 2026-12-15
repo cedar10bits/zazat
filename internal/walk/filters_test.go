@@ -21,7 +21,7 @@ func TestGlobRules(t *testing.T) {
 		{[]string{"ignored.go"}, []string{"."}, nil},
 	}
 	for _, tc := range cases {
-		f, err := NewFilter(-1, tc.globs, false)
+		f, err := NewFilter(-1, tc.globs, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +48,7 @@ func TestGlobValidation(t *testing.T) {
 	}{
 		{`file\*.go`, true}, {`[*].go`, true}, {`[abc]/*.go`, true}, {`[abc/*.go`, false}, {`abc\`, false},
 	} {
-		_, err := NewFilter(-1, []string{tc.pattern}, false)
+		_, err := NewFilter(-1, []string{tc.pattern}, false, false)
 		if (err == nil) != tc.valid {
 			t.Errorf("pattern %q: error=%v", tc.pattern, err)
 		}
@@ -68,7 +68,7 @@ func TestLinePathsRootOrder(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	f, _ := NewFilter(-1, nil, false)
+	f, _ := NewFilter(-1, nil, false, false)
 	var got []string
 	p.Walk(goOnly, f, func(path string, lines []definition.LineRange) {
 		got = append(got, filepath.Base(path))
@@ -91,7 +91,7 @@ func TestGlobMatchesDirectoryName(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatal(errs)
 	}
-	filter, err := NewFilter(-1, []string{"cli"}, false)
+	filter, err := NewFilter(-1, []string{"cli"}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestHiddenAndExclude(t *testing.T) {
 		if len(errs) > 0 {
 			t.Fatal(errs)
 		}
-		f, err := NewFilter(-1, nil, tc.hidden)
+		f, err := NewFilter(-1, nil, tc.hidden, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,6 +130,63 @@ func TestHiddenAndExclude(t *testing.T) {
 		sort.Strings(got)
 		if strings.Join(got, ",") != tc.want {
 			t.Errorf("hidden=%v: %v", tc.hidden, got)
+		}
+	}
+}
+
+func TestNoIgnore(t *testing.T) {
+	root := repo(t, map[string]string{
+		".git/info/exclude": "excluded.go\n",
+		".git/secret.go":    "",
+		".gitignore":        "ignored.go\nsub/\n",
+		".hidden.go":        "",
+		"ignored.go":        "",
+		"excluded.go":       "",
+		"plain.go":          "",
+		"sub/a.go":          "",
+		"deep/ignored.go":   "",
+		"pkg/.gitignore":    "nested.go\n",
+		"pkg/nested.go":     "",
+		"pkg/keep.go":       "",
+	})
+	walkWith := func(t *testing.T, start string, globs []string, hidden, noIgnore bool) string {
+		t.Helper()
+		p, errs := Prepare(root, []string{start}, goOnly)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		f, err := NewFilter(-1, globs, hidden, noIgnore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		if errs := p.Walk(goOnly, f, func(path string, _ []definition.LineRange) {
+			rel, _ := filepath.Rel(root, path)
+			got = append(got, filepath.ToSlash(rel))
+		}); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		sort.Strings(got)
+		return strings.Join(got, ",")
+	}
+	for _, tc := range []struct {
+		name     string
+		start    string
+		globs    []string
+		hidden   bool
+		noIgnore bool
+		want     string
+	}{
+		{"default", ".", nil, false, false, "pkg/keep.go,plain.go"},
+		{"no-ignore", ".", nil, false, true, "deep/ignored.go,excluded.go,ignored.go,pkg/keep.go,pkg/nested.go,plain.go,sub/a.go"},
+		{"no-ignore with hidden", ".", nil, true, true, ".hidden.go,deep/ignored.go,excluded.go,ignored.go,pkg/keep.go,pkg/nested.go,plain.go,sub/a.go"},
+		{"no-ignore with glob", ".", []string{"!sub"}, false, true, "deep/ignored.go,excluded.go,ignored.go,pkg/keep.go,pkg/nested.go,plain.go"},
+		{"ancestor ignore applies", "deep", nil, false, false, ""},
+		{"ancestor ignore disabled", "deep", nil, false, true, "deep/ignored.go"},
+		{"ignored directory as PATH", "sub", nil, false, false, "sub/a.go"},
+	} {
+		if got := walkWith(t, tc.start, tc.globs, tc.hidden, tc.noIgnore); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
 		}
 	}
 }

@@ -16,7 +16,7 @@ func collectHidden(t *testing.T, root string, args ...string) []string {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	f, err := NewFilter(-1, nil, true)
+	f, err := NewFilter(-1, nil, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

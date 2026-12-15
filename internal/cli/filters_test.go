@@ -283,3 +283,17 @@ func TestHiddenFlagTraversal(t *testing.T) {
 	}
 	expectLines(t, out, ".hidden.go:2  function  Hidden", "main.go:2  function  Main")
 }
+
+func TestNoIgnoreFlag(t *testing.T) {
+	root := project(t, map[string]string{".gitignore": "ignored.go\n.hidden.go\n", "ignored.go": "package p\nfunc Ignored() {}\n", ".hidden.go": "package p\nfunc Hidden() {}\n", "main.go": "package p\nfunc Main() {}\n"})
+	out, stderr, code := run(t, root, "--no-ignore", "--no-signature")
+	if code != 0 || stderr != "" {
+		t.Fatal(code, stderr)
+	}
+	expectLines(t, out, "ignored.go:2  function  Ignored", "main.go:2  function  Main")
+	out, stderr, code = run(t, root, "--no-ignore", "--hidden", "--no-signature")
+	if code != 0 || stderr != "" {
+		t.Fatal(code, stderr)
+	}
+	expectLines(t, out, ".hidden.go:2  function  Hidden", "ignored.go:2  function  Ignored", "main.go:2  function  Main")
+}

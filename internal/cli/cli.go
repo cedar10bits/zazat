@@ -42,7 +42,7 @@ func helpText() string {
 Usage: zazat [PATH[:LINE[-END]]...] [OPTIONS]
 
 PATH is a file or directory (default "."); append :LINE[-END] to select a range.
-Directories are walked recursively, skipping hidden entries, symlinks, .gitignore matches and minified JavaScript and TypeScript; name a symlink as PATH to follow it.
+Directories are walked recursively, skipping hidden entries, symlinks, .gitignore matches (--no-ignore disables) and minified JavaScript and TypeScript; name a symlink as PATH to follow it.
 Output is one definition per line:
   path:start-end  [container] signature
 For one file PATH, the path is omitted; a one-line definition uses start only.
@@ -58,6 +58,7 @@ Options:
   -g, --glob GLOB        glob matched against paths relative to each PATH; '!...' excludes (repeatable)
       --max-depth N      maximum depth (1: direct children only)
       --hidden           also walk hidden files and directories (.git is always skipped)
+      --no-ignore        do not apply .gitignore or .git/info/exclude (--hidden is separate)
       --include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)
                          explicitly named files bypass this minified check
       --json             JSON Lines output; use --no-limit with jq

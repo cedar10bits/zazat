@@ -21,7 +21,7 @@ go install .
 By default the output is one definition per line: `path:start-end  [container] signature`.
 
 - When PATH is a single file the path is omitted, and a one-line definition prints only `start`.
-- Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`.
+- Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`; `--no-ignore` turns that off (it does not imply `--hidden`).
 - Symlinks met during a walk are skipped; name a symlink as PATH to follow it.
 - `-g GLOB` filters by a glob matched against paths relative to each PATH, not the printed path (`zazat internal -g 'cli/*.go'`); a `!` prefix excludes.
 - Hidden files are included with `--hidden`.
