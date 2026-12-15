@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -315,7 +316,7 @@ func TestGrepDocCommentMatchStartsHeadingAtDoc(t *testing.T) {
 
 func TestRejectFlagValueAsSeparateArgument(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\nfunc Bx() {}\n"})
-	for _, args := range [][]string{{"--name", "-i"}, {"--grep", "--body"}, {"-Q", "-k"}, {"--sig", "--help"}, {"--in", "-h"}, {"-g", "--hidden"}, {"--name", "--name"}} {
+	for _, args := range [][]string{{"--name", "-i"}, {"--grep", "--body"}, {"-Q", "-k"}, {"--sig", "--help"}, {"--in", "-h"}, {"-g", "--hidden"}, {"--name", "--name"}, {"--name", "-F"}, {"--grep", "-w"}} {
 		stdout, stderr, code := run(t, root, args...)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, args[0]+"="+args[1]) {
 			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
@@ -335,5 +336,46 @@ func TestGrepDocCommentMatchStartsDedupedHeadingAtDoc(t *testing.T) {
 	want := "3-4  var F int\n3\t// needle docs\n3-4  var G int\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=%q want %q", code, stdout, want)
+	}
+}
+
+func TestFixedAndWordApplyToEveryPattern(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A(x int) { _ = \"a.b\" }\nfunc Ab() { _ = \"axb\" }\n"})
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--grep", "a.b"}, []string{"a.go:2  func A(x int)", "a.go:3  func Ab()"}},
+		{[]string{"-F", "--grep", "a.b"}, []string{"a.go:2  func A(x int)"}},
+		{[]string{"-w", "--grep", "a.b"}, []string{"a.go:2  func A(x int)", "a.go:3  func Ab()"}},
+		{[]string{"-w", "--grep", "a.b|ab"}, []string{"a.go:2  func A(x int)", "a.go:3  func Ab()"}},
+		{[]string{"-w", "--grep", "ax"}, nil},
+		{[]string{"-wF", "--sig", "x in"}, nil},
+		{[]string{"-F", "--sig", "x in"}, []string{"a.go:2  func A(x int)"}},
+		{[]string{"-w", "-Q", "A"}, []string{"a.go:2  func A(x int)"}},
+		{[]string{"-w", "--name", "a", "-i"}, []string{"a.go:2  func A(x int)"}},
+		{[]string{"--name", "a", "-i"}, []string{"a.go:2  func A(x int)", "a.go:3  func Ab()"}},
+	} {
+		out, _, _ := run(t, root, append([]string{".", "--no-limit"}, tc.args...)...)
+		var got []string
+		for line := range strings.SplitSeq(out, "\n") {
+			if strings.HasPrefix(line, "a.go:") {
+				got = append(got, line)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%v: got %q, want %q", tc.args, got, tc.want)
+		}
+	}
+	if _, stderr, code := run(t, root, "-F", "--name", "("); code != 1 {
+		t.Errorf("fixed paren: code=%d stderr=%q", code, stderr)
+	}
+	for _, args := range [][]string{{"-w", "--name", "a)|(b"}, {"-w", "-i", "--grep", "a)|(b"}} {
+		if _, stderr, code := run(t, root, args...); code != 2 || !strings.Contains(stderr, "invalid regexp for") {
+			t.Errorf("%v: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	if _, _, code := run(t, root, "--name", "("); code != 2 {
+		t.Errorf("unfixed paren: code=%d", code)
 	}
 }

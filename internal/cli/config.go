@@ -85,6 +85,8 @@ func parseConfig(args []string) (config, error) {
 	long := fs.Bool("long", false, "include kind and qualified name with the signature")
 	noSignature := fs.Bool("no-signature", false, "show kind and qualified name without the signature")
 	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name, -Q, --sig and --grep case-insensitive")
+	fixed := fs.BoolP("fixed-strings", "F", false, "treat --name, -Q, --sig and --grep patterns as literal strings")
+	word := fs.BoolP("word-regexp", "w", false, "match --name, -Q, --sig and --grep patterns only at word boundaries")
 	exported := fs.Bool("exported", false, "only exported definitions")
 	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
 	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
@@ -172,19 +174,20 @@ func parseConfig(args []string) (config, error) {
 			opts.langs[l] = true
 		}
 	}
-	if opts.sig, err = compile("--sig", *sig, *ignoreCase); err != nil {
+	mode := matchMode{ignoreCase: *ignoreCase, fixed: *fixed, word: *word}
+	if opts.sig, err = compile("--sig", *sig, mode); err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}
-	if opts.name, err = compile("--name", *name, *ignoreCase); err != nil {
+	if opts.name, err = compile("--name", *name, mode); err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}
-	if opts.qualified, err = compile("--qualified", *qualified, *ignoreCase); err != nil {
+	if opts.qualified, err = compile("--qualified", *qualified, mode); err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}
 
 	opts.prefilter = newPrefilter(opts.name, opts.qualified, opts.in)
 
-	if opts.grep, err = compile("--grep", *grep, *ignoreCase); err != nil {
+	if opts.grep, err = compile("--grep", *grep, mode); err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}
 	budget := outputBudget
@@ -212,16 +215,23 @@ func rejectFlagValues(fs *pflag.FlagSet, args []string) error {
 	return nil
 }
 
-func compile(flag, pattern string, ignoreCase bool) (*regexp.Regexp, error) {
+type matchMode struct{ ignoreCase, fixed, word bool }
+
+func compile(flag, pattern string, mode matchMode) (*regexp.Regexp, error) {
 	if pattern == "" {
 		return nil, nil
 	}
-	if ignoreCase {
-		pattern = "(?i)" + pattern
+	if mode.fixed {
+		pattern = regexp.QuoteMeta(pattern)
 	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
+	if _, err := regexp.Compile(pattern); err != nil {
 		return nil, fmt.Errorf("invalid regexp for %s: %w", flag, err)
 	}
-	return re, nil
+	if mode.word {
+		pattern = `\b(?:` + pattern + `)\b`
+	}
+	if mode.ignoreCase {
+		pattern = "(?i)" + pattern
+	}
+	return regexp.MustCompile(pattern), nil
 }

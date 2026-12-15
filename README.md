@@ -34,6 +34,7 @@ zazat internal --name '^Extract' -k function,method
 ```
 
 - The regular expression is an unanchored match; add anchors yourself.
+- `-i` ignores case, `-F` treats the patterns as literal strings, and `-w` matches only at word boundaries. They apply to `--name`, `-Q`, `--sig` and `--grep`.
 - Without `-k`, fields are not shown. Use `-k field` to show them.
 - Local definitions inside function bodies are not printed, because they cannot be referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
 - A Python `self.x` assigned inside a method can be shown as a class field with `-k field`.

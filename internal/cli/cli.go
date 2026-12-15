@@ -69,6 +69,8 @@ Options:
       --long             include kind and qualified name with the signature
       --no-signature     show kind and qualified name without the signature
   -i, --ignore-case      make --name, -Q, --sig and --grep case-insensitive
+  -F, --fixed-strings    treat --name, -Q, --sig and --grep patterns as literal strings
+  -w, --word-regexp      match --name, -Q, --sig and --grep patterns only at word boundaries
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
       --doc              start ranges at the leading doc comment and print docstrings in full
