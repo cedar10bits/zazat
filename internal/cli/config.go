@@ -93,6 +93,9 @@ func parseConfig(args []string) (config, error) {
 	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
 	noLimit := fs.Bool("no-limit", false, "remove the definition, body, matching-line and line-length limits")
 
+	if err := rejectFlagValues(fs, args); err != nil {
+		return config{}, err
+	}
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -180,6 +183,23 @@ func parseConfig(args []string) (config, error) {
 	}
 
 	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, noLimit: *noLimit, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
+}
+
+func rejectFlagValues(fs *pflag.FlagSet, args []string) error {
+	known := map[string]bool{"-h": true, "--help": true}
+	fs.VisitAll(func(f *pflag.Flag) {
+		known["--"+f.Name] = true
+		if f.Shorthand != "" {
+			known["-"+f.Shorthand] = true
+		}
+	})
+	valued := map[string]bool{"--name": true, "-Q": true, "--qualified": true, "--sig": true, "--grep": true, "--in": true, "-g": true, "--glob": true}
+	for i := 0; i+1 < len(args) && args[i] != "--"; i++ {
+		if valued[args[i]] && known[args[i+1]] {
+			return fmt.Errorf("%s value %q is a zazat flag; write %s=%s to use it as the value", args[i], args[i+1], args[i], args[i+1])
+		}
+	}
+	return nil
 }
 
 func compile(flag, pattern string, ignoreCase bool) (*regexp.Regexp, error) {

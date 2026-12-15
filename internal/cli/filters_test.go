@@ -307,6 +307,22 @@ func TestGrepDocCommentMatchStartsHeadingAtDoc(t *testing.T) {
 	}
 }
 
+func TestRejectFlagValueAsSeparateArgument(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\nfunc Bx() {}\n"})
+	for _, args := range [][]string{{"--name", "-i"}, {"--grep", "--body"}, {"-Q", "-k"}, {"--sig", "--help"}, {"--in", "-h"}, {"-g", "--hidden"}, {"--name", "--name"}} {
+		stdout, stderr, code := run(t, root, args...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, args[0]+"="+args[1]) {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
+		}
+	}
+	for _, args := range [][]string{{"--name=-i"}, {"--name", "-foo"}, {"--grep=--body"}, {"a.go", "--", "--name", "-i"}} {
+		_, stderr, code := run(t, root, args...)
+		if code == 2 && strings.Contains(stderr, "is a zazat flag") {
+			t.Errorf("%v rejected: %q", args, stderr)
+		}
+	}
+}
+
 func TestGrepDocCommentMatchStartsDedupedHeadingAtDoc(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\n\n// needle docs\nvar F, G int\n"})
 	stdout, _, code := run(t, root, "a.go", "--grep", "needle", "-k", "variable")
