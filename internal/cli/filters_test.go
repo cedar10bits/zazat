@@ -65,7 +65,7 @@ func TestJSONOutputModes(t *testing.T) {
 	if !strings.Contains(first["body"].(string), "docstring lines") || !strings.Contains(second["body"].(string), "def m") {
 		t.Errorf("bodies: %s", out)
 	}
-	out, _, _ = run(t, root, "--json", "--numbered-body", "--doc", "--no-signature", "--long")
+	out, _, _ = run(t, root, "--json", "--numbered-body", "--doc", "--no-signature")
 	if strings.Contains(out, `"signature"`) || strings.Contains(out, `"declared_type"`) || strings.Contains(out, "docstring lines") || strings.Contains(out, `1\t`) || !strings.Contains(out, "# C docs") {
 		t.Error(out)
 	}

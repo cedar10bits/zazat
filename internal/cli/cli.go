@@ -66,7 +66,6 @@ Options:
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
-      --long             include kind and qualified name with the signature
       --no-signature     show kind and qualified name without the signature
   -i, --ignore-case      make --name, -Q, --sig and --grep case-insensitive
   -F, --fixed-strings    treat --name, -Q, --sig and --grep patterns as literal strings

@@ -15,8 +15,8 @@ import (
 )
 
 type lineFormat struct {
-	long, noSignature, containerKnown, doc, numberedBody, omitPath bool
-	containerPrinted                                               bool
+	noSignature, containerKnown, doc, numberedBody, omitPath bool
+	containerPrinted                                         bool
 }
 
 func (f lineFormat) startLine(d definition.Definition) int {
@@ -38,7 +38,7 @@ func appendLine(dst []byte, d *definition.Definition, format lineFormat) []byte 
 		dst = strconv.AppendInt(dst, int64(d.EndLine), 10)
 	}
 	dst = append(dst, ' ', ' ')
-	if format.noSignature || format.long {
+	if format.noSignature {
 		dst = append(dst, d.Kind...)
 		dst = append(dst, ' ', ' ')
 		if d.Container != "" {
@@ -46,11 +46,9 @@ func appendLine(dst []byte, d *definition.Definition, format lineFormat) []byte 
 			dst = append(dst, '.')
 		}
 		dst = append(dst, d.Name...)
-		if format.noSignature {
-			return append(dst, '\n')
-		}
-		dst = append(dst, ' ', ' ')
-	} else if d.Container != "" && !format.containerKnown && !format.containerPrinted && !d.ContainerImplied {
+		return append(dst, '\n')
+	}
+	if d.Container != "" && !format.containerKnown && !format.containerPrinted && !d.ContainerImplied {
 		dst = append(dst, '[')
 		dst = append(dst, d.Container...)
 		dst = append(dst, ']', ' ')

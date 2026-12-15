@@ -83,7 +83,6 @@ func parseConfig(args []string) (config, error) {
 	name := fs.String("name", "", "regexp matched against the name")
 	qualified := fs.StringP("qualified", "Q", "", "regexp matched against the qualified name (Type.method)")
 	in := fs.String("in", "", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set")
-	long := fs.Bool("long", false, "include kind and qualified name with the signature")
 	noSignature := fs.Bool("no-signature", false, "show kind and qualified name without the signature")
 	ignoreCase := fs.BoolP("ignore-case", "i", false, "make --name, -Q, --sig and --grep case-insensitive")
 	fixed := fs.BoolP("fixed-strings", "F", false, "treat --name, -Q, --sig and --grep patterns as literal strings")
@@ -200,7 +199,7 @@ func parseConfig(args []string) (config, error) {
 		budget = 0
 	}
 
-	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, skip: *skip, budget: budget, maxColumns: *maxColumns, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
+	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, skip: *skip, budget: budget, maxColumns: *maxColumns, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
 }
 
 func rejectFlagValues(fs *pflag.FlagSet, args []string) error {

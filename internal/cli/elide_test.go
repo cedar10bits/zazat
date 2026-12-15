@@ -29,7 +29,6 @@ func TestContainerElision(t *testing.T) {
 		{"numbered body", []string{"a.py", "--numbered-body"}, []string{"2  def first(self)"}, []string{"[A]"}},
 		{"grep", []string{"a.py", "--grep", "class|def"}, []string{"1-2  class A", "2  def first(self)"}, []string{"[A]"}},
 		{"grep child only", []string{"a.py", "--grep", "second"}, []string{"[A] def second(self)"}, nil},
-		{"long", []string{"a.py", "--long"}, []string{"method  A.first  def first(self)"}, nil},
 		{"no signature", []string{"a.py", "--no-signature"}, []string{"method  A.first"}, nil},
 		{"json", []string{"a.py", "--json"}, []string{`"container":"A","qualified_name":"A.first"`}, nil},
 	} {

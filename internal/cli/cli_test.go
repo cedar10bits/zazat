@@ -115,9 +115,7 @@ func TestAppendLine(t *testing.T) {
 		{"default", lineFormat{}, "u.py:3-5  [Outer.Inner] def run(self)"},
 		{"omit path", lineFormat{omitPath: true}, "3-5  [Outer.Inner] def run(self)"},
 		{"known", lineFormat{containerKnown: true}, "u.py:3-5  def run(self)"},
-		{"long", lineFormat{long: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run  def run(self)"},
 		{"no signature", lineFormat{noSignature: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run"},
-		{"both", lineFormat{long: true, noSignature: true, containerKnown: true}, "u.py:3-5  method  Outer.Inner.run"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := string(appendLine([]byte("prefix "), &d, tc.format)); got != "prefix "+tc.want+"\n" {
@@ -161,7 +159,6 @@ func TestLocationFormatting(t *testing.T) {
 		{"body", []string{"a.go", "--body"}, "3  func A()\nfunc A() {}\n"},
 		{"numbered body", []string{"a.go", "--numbered-body"}, "3  func A()\n3\tfunc A() {}\n"},
 		{"grep", []string{"a.go", "--grep", "func"}, "3  func A()\n3\tfunc A() {}\n"},
-		{"long", []string{"a.go", "--long"}, "3  function  A  func A()\n"},
 		{"no signature", []string{"a.go", "--no-signature"}, "3  function  A\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,9 +190,7 @@ func TestOutputModes(t *testing.T) {
 			"b.py:1-3  class Outer", "b.py:2-3  class Inner", "b.py:3  def run(self)",
 			"c.ts:1-3  class User", "c.ts:2  constructor(public id: number)", "c.ts:2  public id: number", "c.ts:4  enum Color", "c.ts:4  Green = 2",
 		}},
-		{"long", []string{"--long", "--in", "Outer.Inner"}, []string{"b.py:3  method  Outer.Inner.run  def run(self)"}},
 		{"no signature", []string{"--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3  method  Outer.Inner.run"}},
-		{"both", []string{"--long", "--no-signature", "--in", "Outer.Inner"}, []string{"b.py:3  method  Outer.Inner.run"}},
 		{"filtered default", []string{"--in", "Outer.Inner"}, []string{"b.py:3  def run(self)"}},
 		{"qualified retains container", []string{"-Q", `^Outer\.Inner\.`}, []string{"b.py:3  [Outer.Inner] def run(self)"}},
 		{"field filtered", []string{"--in", "User", "-k", "field"}, []string{"c.ts:2  public id: number"}},
@@ -226,7 +221,7 @@ func TestDocAndBodyModes(t *testing.T) {
 		{"body", []string{"--body"}, append([]string{"widget.ts:3-7  click(): void"}, body...)},
 		{"numbered body", []string{"--numbered-body"}, append([]string{"widget.ts:3-7  click(): void"}, numbered...)},
 		{"body and numbered body", []string{"--body", "--numbered-body"}, append([]string{"widget.ts:3-7  click(): void"}, numbered...)},
-		{"long doc body", []string{"--body", "--doc", "--long"}, append([]string{"widget.ts:2-7  method  Widget.click  click(): void", "  // Handles clicks."}, body...)},
+		{"no signature doc body", []string{"--body", "--doc", "--no-signature"}, append([]string{"widget.ts:2-7  method  Widget.click", "  // Handles clicks."}, body...)},
 		{"no signature body", []string{"--body", "--no-signature"}, append([]string{"widget.ts:3-7  method  Widget.click"}, body...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -799,10 +794,13 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--no-ignore        do not apply .gitignore or .git/info/exclude", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, symlinks, .gitignore matches (--no-ignore disables) and minified JavaScript and TypeScript; name a symlink as PATH to follow it.", "glob matched against paths relative to each PATH", "an unreadable file or directory met during a walk exits 2", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "-F, --fixed-strings", "-w, --word-regexp", "--exported", "--unexported", "Python __all__ decides module-level visibility", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10+ lines per definition, shared fairly within the output budget;", "--skip N           skip the first N definitions (continue a cut output)", "remove the 16000-byte output budget and the per-definition cap (not --max-columns)", "--max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default 1000; 0 disables)", "Output stops at 16000 bytes of stdout; the stderr notice gives the --skip N that continues it.", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Definitions inside function bodies are omitted: they cannot be referenced by name from outside.", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--no-ignore        do not apply .gitignore or .git/info/exclude", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, symlinks, .gitignore matches (--no-ignore disables) and minified JavaScript and TypeScript; name a symlink as PATH to follow it.", "glob matched against paths relative to each PATH", "an unreadable file or directory met during a walk exits 2", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--no-signature", "--doc", "-i, --ignore-case", "-F, --fixed-strings", "-w, --word-regexp", "--exported", "--unexported", "Python __all__ decides module-level visibility", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10+ lines per definition, shared fairly within the output budget;", "--skip N           skip the first N definitions (continue a cut output)", "remove the 16000-byte output budget and the per-definition cap (not --max-columns)", "--max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default 1000; 0 disables)", "Output stops at 16000 bytes of stdout; the stderr notice gives the --skip N that continues it.", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Definitions inside function bodies are omitted: they cannot be referenced by name from outside.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}
+		}
+		if strings.Contains(stdout, "--long") {
+			t.Errorf("%s: help mentions --long", flag)
 		}
 		for _, stale := range []string{"default 200", "lines max", "bytes per line", "line-length"} {
 			if strings.Contains(stdout, stale) {
