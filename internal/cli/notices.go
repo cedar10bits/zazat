@@ -83,12 +83,15 @@ func (a *ambiguityTracker) notice() string {
 	return fmt.Sprintf("zazat: %s is defined in %d containers: %s; add --in TYPE to pick one", a.ambiguous.name, len(found), joinMore(found))
 }
 
+// outcome is what notices report on; next is the --skip value that
+// continues the output.
 type outcome struct {
-	total, shown, capped, cut  int
-	clipped                    int
-	opts                       *options
-	grepBodyNotice, fieldsHint bool
-	ambiguity                  string
+	outputStats
+	total, skip, limit, budget, maxColumns, next         int
+	limitCut, grepBodyNotice, fieldsHint, omitPath, json bool
+	passed                                               int
+	opts                                                 *options
+	ambiguity                                            string
 }
 
 func argErrorLines(cwd string, errs []*walk.ArgError) []string {
@@ -108,47 +111,88 @@ func argErrorLines(cwd string, errs []*walk.ArgError) []string {
 	return lines
 }
 
+func cutNotice(o outcome) string {
+	budget := fmt.Sprintf("output cut at %d bytes", o.budget)
+	cause := budget
+	switch {
+	case o.limitCut && o.budgetCut:
+		cause = fmt.Sprintf("--limit %d and %s", o.limit, budget)
+	case o.limitCut:
+		cause = fmt.Sprintf("--limit %d", o.limit)
+	}
+	shown := fmt.Sprintf("definitions %d-%d of %d shown", o.skip+1, o.skip+o.shown, o.total)
+	if o.shown == 1 {
+		shown = fmt.Sprintf("definition %d of %d shown", o.skip+1, o.total)
+	}
+	narrow := "narrow with PATH, --kind or --name"
+	if o.opts.grep != nil {
+		narrow = "narrow with PATH, --kind, --name or --grep"
+	}
+	switch {
+	case o.incomplete == 0:
+	case o.opts.grep != nil:
+		shown += fmt.Sprintf(", %d without all matching lines", o.incomplete)
+	default:
+		shown += fmt.Sprintf(", %d without full body", o.incomplete)
+	}
+	var remedies []string
+	if o.next < o.total {
+		remedies = append(remedies, fmt.Sprintf("add --skip %d to continue", o.next))
+	}
+	if o.capped > 0 && o.passed > 1 {
+		heading := "pass a heading's path:start-end"
+		switch {
+		case o.json:
+			heading = "pass a row's path:start_line-end_line"
+		case o.omitPath:
+			heading = "pass FILE:START-END from a heading"
+		}
+		remedies = append(remedies, heading+" as PATH for more lines of one definition")
+	}
+	remedies = append(remedies, narrow)
+	if o.limitCut {
+		remedies = append(remedies, "raise --limit")
+	}
+	last := "or use --no-limit"
+	if o.fieldsHint && o.skip+o.shown < o.total {
+		last += " (fields need -k field)"
+	}
+	return fmt.Sprintf("zazat: %s: %s; %s", cause, shown, strings.Join(append(remedies, last), ", "))
+}
+
 func notices(o outcome, res scanResult, cwd string) []string {
-	grepBodyNotice, total, shown, capped, cut, opts, ambiguity, fieldsHint := o.grepBodyNotice, o.total, o.shown, o.capped, o.cut, o.opts, o.ambiguity, o.fieldsHint
+	total, opts, ambiguity := o.total, o.opts, o.ambiguity
 	res.syntax = append([]string(nil), res.syntax...)
 	res.notices = append([]lineNotice(nil), res.notices...)
 	res.rangeErrors = append([]lineRangeError(nil), res.rangeErrors...)
 	res.errs = append([]error(nil), res.errs...)
 	var out bytes.Buffer
-	if grepBodyNotice {
+	if o.grepBodyNotice {
 		fmt.Fprintln(&out, "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies")
 	}
 
+	remaining := total - o.skip
 	switch {
-	case exitCode(total, res) == 1:
-		if opts.grep != nil {
+	case exitCode(remaining, res) == 1:
+		switch {
+		case total == 1:
+			fmt.Fprintf(&out, "zazat: --skip %d skips the only definition\n", o.skip)
+		case total > 0:
+			fmt.Fprintf(&out, "zazat: --skip %d skips all %d definitions\n", o.skip, total)
+		case opts.grep != nil:
 			fmt.Fprintln(&out, "zazat: no definitions with matching lines")
-		} else {
+		default:
 			fmt.Fprintln(&out, "zazat: no definitions found")
 		}
-	case total > shown:
-		notice := "zazat: showing %d of %d definitions (%d omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit"
-		if fieldsHint {
-			notice += " (fields need -k field)"
-		}
-		fmt.Fprintf(&out, notice+"\n", shown, total, total-shown)
-	}
-	if capped > 0 {
-		fmt.Fprintf(&out, "zazat: matching lines cut at %d per definition; %d definitions shown without all matching lines; use a narrower --grep, PATH:LINE --body for a whole definition, or --no-limit\n", defaultMatchLimit, capped)
-	}
-	switch {
-	case cut == 0:
-	case opts.grep != nil:
-		fmt.Fprintf(&out, "zazat: matching lines cut at %d lines; %d definitions shown without all matching lines; narrow with PATH, --kind, --name or --grep, or use --no-limit\n", defaultBodyLimit, cut)
-	default:
-		fmt.Fprintf(&out, "zazat: bodies cut at %d lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n", defaultBodyLimit, cut)
+	case remaining > 0 && (o.shown < remaining || o.incomplete > 0):
+		fmt.Fprintln(&out, cutNotice(o))
 	}
 	if o.clipped > 0 {
 		noun := "lines"
 		if o.clipped == 1 {
 			noun = "line"
 		}
-		fmt.Fprintf(&out, "zazat: lines cut at %d bytes; %d %s shown without full text; use PATH:LINE --body --no-limit for full lines\n", defaultLineBytes, o.clipped, noun)
+		fmt.Fprintf(&out, "zazat: lines cut at %d bytes; %d %s shown without full text; use PATH:LINE --body --max-columns 0 for full lines\n", o.maxColumns, o.clipped, noun)
 	}
 	switch {
 	case opts.in != "" && total == 0 && !res.inExists && len(res.inMembers) > 0:

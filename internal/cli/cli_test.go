@@ -36,6 +36,18 @@ func run(t *testing.T, cwd string, args ...string) (string, string, int) {
 	return stdout.String(), stderr.String(), code
 }
 
+func runBudget(t *testing.T, budget int, cwd string, args ...string) (string, string, int) {
+	t.Helper()
+	cfg, err := parseConfig(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.budget = budget
+	var stdout, stderr bytes.Buffer
+	code := execute(cfg, cwd, &stdout, &stderr)
+	return stdout.String(), stderr.String(), code
+}
+
 func lines(s string) []string {
 	s = strings.TrimSuffix(s, "\n")
 	if s == "" {
@@ -263,12 +275,12 @@ func clipNotice(n int) string {
 	if n == 1 {
 		noun = "line"
 	}
-	return fmt.Sprintf("zazat: lines cut at 1000 bytes; %d %s shown without full text; use PATH:LINE --body --no-limit for full lines\n", n, noun)
+	return fmt.Sprintf("zazat: lines cut at 1000 bytes; %d %s shown without full text; use PATH:LINE --body --max-columns 0 for full lines\n", n, noun)
 }
 
 func TestBodyLongSourceLine(t *testing.T) {
 	comment := "// " + strings.Repeat("a", 70_000)
-	clipped := comment[:1000] + "[... 69003 bytes omitted (--no-limit)]"
+	clipped := comment[:1000] + "[... 69003 bytes omitted (--max-columns 0)]"
 	root := project(t, map[string]string{"a.go": "package p\n" + comment + "\nfunc A() {}\n"})
 	for _, tc := range []struct {
 		args         []string
@@ -276,7 +288,10 @@ func TestBodyLongSourceLine(t *testing.T) {
 	}{
 		{[]string{"--body"}, "a.go:2-3  func A()\n" + clipped + "\nfunc A() {}\n", clipNotice(1)},
 		{[]string{"--numbered-body"}, "a.go:2-3  func A()\n2\t" + clipped + "\n3\tfunc A() {}\n", clipNotice(1)},
-		{[]string{"--body", "--no-limit"}, "a.go:2-3  func A()\n" + comment + "\nfunc A() {}\n", ""},
+		{[]string{"--body", "--no-limit"}, "a.go:2-3  func A()\n" + clipped + "\nfunc A() {}\n", clipNotice(1)},
+		{[]string{"--body", "--max-columns", "0"}, "a.go:2-3  func A()\n... lines 2-3 omitted (--no-limit)\n",
+			"zazat: output cut at 16000 bytes: definition 1 of 1 shown, 1 without full body; narrow with PATH, --kind or --name, or use --no-limit\n"},
+		{[]string{"--body", "--max-columns", "0", "--no-limit"}, "a.go:2-3  func A()\n" + comment + "\nfunc A() {}\n", ""},
 	} {
 		out, stderr, code := run(t, root, append(tc.args, "--doc")...)
 		if code != 0 || stderr != tc.notice || out != tc.want {
@@ -292,9 +307,13 @@ func TestBodyLongSourceLine(t *testing.T) {
 		row.Body != clipped+"\nfunc A() {}" || row.BodyBytesOmitted != 69003 {
 		t.Errorf("json: %v %d %q %d", err, code, stderr, row.BodyBytesOmitted)
 	}
-	out, _, _ = run(t, root, "--body", "--doc", "--json", "--no-limit")
+	out, _, _ = run(t, root, "--body", "--doc", "--json", "--max-columns", "0")
+	if !strings.Contains(out, `"body":"","body_lines_omitted":2}`) {
+		t.Errorf("json --max-columns 0 within the budget: %.300s", out)
+	}
+	out, _, _ = run(t, root, "--body", "--doc", "--json", "--max-columns", "0", "--no-limit")
 	if strings.Contains(out, "body_bytes_omitted") || !strings.Contains(out, comment+`\nfunc A() {}"`) {
-		t.Error("json --no-limit body differs from source")
+		t.Error("json --max-columns 0 --no-limit body differs from source")
 	}
 }
 
@@ -305,7 +324,7 @@ func TestBodyLongLineCRLF(t *testing.T) {
 	if code != 0 || stderr != clipNotice(1) {
 		t.Errorf("%d %q", code, stderr)
 	}
-	expectLines(t, out, "a.go:2-4  func A()", "func A() {", "\t// "+long[:996]+"[... 104 bytes omitted (--no-limit)]", "}")
+	expectLines(t, out, "a.go:2-4  func A()", "func A() {", "\t// "+long[:996]+"[... 104 bytes omitted (--max-columns 0)]", "}")
 }
 
 func TestBodyLongLineInSharedRange(t *testing.T) {
@@ -315,51 +334,10 @@ func TestBodyLongLineInSharedRange(t *testing.T) {
 	if code != 0 || stderr != clipNotice(1) {
 		t.Errorf("text: %d %q", code, stderr)
 	}
-	expectLines(t, out, "a.go:2-4  type T struct", "type T struct {", field[:1000]+"[... 510 bytes omitted (--no-limit)]", "}", "", "a.go:3  F int")
+	expectLines(t, out, "a.go:2-4  type T struct", "type T struct {", field[:1000]+"[... 510 bytes omitted (--max-columns 0)]", "}", "", "a.go:3  F int")
 	_, stderr, _ = run(t, root, "-k", "type,field", "--body", "--json")
 	if stderr != clipNotice(2) {
 		t.Errorf("json: %q", stderr)
-	}
-}
-
-func TestBodyLimit(t *testing.T) {
-	large := "package p\nfunc Large() {\n" + strings.Repeat("\n", 999) + "}\nfunc Tail() {}\n"
-	exact := "package p\nfunc Exact() {\n" + strings.Repeat("\n", 998) + "}\n"
-	nested := "package p\ntype Nested struct {\n  Inside int\n" + strings.Repeat("\n", 996) +
-		"  Across struct {\n    X int\n  }\n  After int\n}\n"
-	root := project(t, map[string]string{"large.go": large, "exact.go": exact, "nested.go": nested})
-	const notice = "zazat: bodies cut at 1000 lines; %d definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n"
-	t.Run("unnumbered cut", func(t *testing.T) {
-		out, stderr, code := run(t, root, "large.go", "--body")
-		want := "2-1002  func Large()\nfunc Large() {\n" + strings.Repeat("\n", 999) + "\n1003  func Tail()\n"
-		if code != 0 || stderr != fmt.Sprintf(notice, 2) || out != want {
-			t.Errorf("code=%d stderr=%q, output matches=%t", code, stderr, out == want)
-		}
-	})
-	for _, tc := range []struct {
-		name           string
-		args           []string
-		numbered       int
-		ending, notice string
-	}{
-		{"exact", []string{"exact.go"}, 1000, "\n1001\t}\n", ""},
-		{"cut", []string{"large.go"}, 1000, "\n1001\t\n\n1003  func Tail()\n", fmt.Sprintf(notice, 2)},
-		{"nested cut", []string{"nested.go", "-k", "type,field", "--no-signature"}, 1000,
-			"\n1001\t    X int\n\n3  field  Nested.Inside\n\n1000-1002  field  Nested.Across\n\n1003  field  Nested.After\n",
-			fmt.Sprintf(notice, 3)},
-		{"unlimited", []string{"large.go", "--no-limit"}, 1002, "\n1002\t}\n\n1003  func Tail()\n1003\tfunc Tail() {}\n", ""},
-		{"definition limit", []string{"large.go", "--limit", "1", "-k", "function"}, 1000, "\n1001\t\n",
-			"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit\n" + fmt.Sprintf(notice, 1)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out, stderr, code := run(t, root, append([]string{"--numbered-body"}, tc.args...)...)
-			if code != 0 || stderr != tc.notice {
-				t.Fatalf("code=%d stderr=%q, want %q", code, stderr, tc.notice)
-			}
-			if got := strings.Count(out, "\t"); got != tc.numbered || !strings.HasSuffix(out, tc.ending) {
-				t.Errorf("got %d numbered lines, want %d and suffix %q", got, tc.numbered, tc.ending)
-			}
-		})
 	}
 }
 
@@ -505,9 +483,7 @@ func TestLimit(t *testing.T) {
 		t.Errorf("code = %d", code)
 	}
 	expectLines(t, stdout, "a.go:2  function  F0", "a.go:3  function  F1")
-	if want := "showing 2 of 5 definitions (3 omitted)"; !strings.Contains(stderr, want) ||
-		!strings.Contains(stderr, "PATH") || !strings.Contains(stderr, "--kind") || !strings.Contains(stderr, "--name") || !strings.Contains(stderr, "-k field") ||
-		strings.Count(stderr, "\n") != 1 {
+	if want := "zazat: --limit 2: definitions 1-2 of 5 shown; add --skip 2 to continue, narrow with PATH, --kind or --name, raise --limit, or use --no-limit (fields need -k field)\n"; stderr != want {
 		t.Errorf("notice = %q", stderr)
 	}
 
@@ -533,23 +509,10 @@ func TestLimitNoticeWithFilters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stderr, code := run(t, root, append(tc.args, "--limit", "1")...)
-			if code != 0 || !strings.HasSuffix(stderr, "; narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit\n") || strings.Count(stderr, "\n") != 1 {
+			if code != 0 || !strings.HasSuffix(stderr, " shown; add --skip 1 to continue, narrow with PATH, --kind or --name, raise --limit, or use --no-limit\n") || strings.Count(stderr, "\n") != 1 {
 				t.Errorf("code=%d notice=%q", code, stderr)
 			}
 		})
-	}
-}
-
-func TestDefaultLimitIs200(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("package a\n")
-	for i := range 250 {
-		fmt.Fprintf(&b, "func F%03d() {}\n", i)
-	}
-	root := project(t, map[string]string{"a.go": b.String()})
-	stdout, stderr, _ := run(t, root)
-	if len(lines(stdout)) != 200 || !strings.Contains(stderr, "50 omitted") {
-		t.Errorf("lines=%d stderr=%q", len(lines(stdout)), stderr)
 	}
 }
 
@@ -829,12 +792,17 @@ func TestHelp(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Errorf("%s: code=%d stderr=%q", flag, code, stderr)
 		}
-		for _, want := range []string{"--no-limit", "--limit", "--no-ignore        do not apply .gitignore or .git/info/exclude", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, symlinks, .gitignore matches (--no-ignore disables) and minified JavaScript and TypeScript; name a symlink as PATH to follow it.", "glob matched against paths relative to each PATH", "an unreadable file or directory met during a walk exits 2", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10 lines per definition, 1000 lines max, 1000 bytes per line;", "(default 200; 50 with --grep)", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Definitions inside function bodies are omitted: they cannot be referenced by name from outside.", "Examples:"} {
+		for _, want := range []string{"--no-limit", "--limit", "--no-ignore        do not apply .gitignore or .git/info/exclude", "--include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)\n                         explicitly named files bypass this minified check", "skipping hidden entries, symlinks, .gitignore matches (--no-ignore disables) and minified JavaScript and TypeScript; name a symlink as PATH to follow it.", "glob matched against paths relative to each PATH", "an unreadable file or directory met during a walk exits 2", "--kind", "-k field", "--name", "-Q, --qualified", "--in", "exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set", "--long", "--no-signature", "--doc", "-i, --ignore-case", "--exported", "--lang", "--grep REGEX", "lines outside every listed definition are not printed", "(10+ lines per definition, shared fairly within the output budget;", "--skip N           skip the first N definitions (continue a cut output)", "remove the 16000-byte output budget and the per-definition cap (not --max-columns)", "--max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default 1000; 0 disables)", "Output stops at 16000 bytes of stdout; the stderr notice gives the --skip N that continues it.", "make --name, -Q, --sig and --grep case-insensitive", `zazat src/ --grep 'ctx\.Done'               definitions using ctx.Done, with matching lines`, "Container is omitted if absent, already printed, or known from --in or the signature.", "Definitions inside function bodies are omitted: they cannot be referenced by name from outside.", "Examples:"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s: help lacks %q", flag, want)
 			}
 		}
-		bodyHelp := "\n      --body             print each definition's source below its line (1000 lines max, 1000 bytes per line)\n" +
+		for _, stale := range []string{"default 200", "lines max", "bytes per line", "line-length"} {
+			if strings.Contains(stdout, stale) {
+				t.Errorf("%s: help still has %q", flag, stale)
+			}
+		}
+		bodyHelp := "\n      --body             print each definition's source below its line\n" +
 			"      --numbered-body    print each definition's source with line numbers (implies --body)\n"
 		if !strings.Contains(stdout, bodyHelp) {
 			t.Errorf("%s: help lacks adjacent body options", flag)
@@ -1050,37 +1018,6 @@ func TestPythonDocstringBodies(t *testing.T) {
 	expectLines(t, out, "a.pyi:1-8  class C", "class C:", "    \"\"\"Class.", "    Details.", "    \"\"\"", "    def method(self):", "        \"\"\"Method.", "        Details.", "        \"\"\"", "", "a.pyi:5-8  def method(self)")
 }
 
-func TestPythonDocstringBodyLimit(t *testing.T) {
-	root := project(t, map[string]string{
-		"long.py":   "def f():\n    \"\"\"Summary.\n" + strings.Repeat("    detail\n", 1100) + "    \"\"\"\n    pass\n",
-		"marker.py": "def f():\n" + strings.Repeat("    pass\n", 996) + "    def local():\n        \"\"\"Summary.\n        detail\n        \"\"\"\n    pass\n",
-		"cut.py":    "def f():\n" + strings.Repeat("    pass\n", 998) + "    def local():\n        \"\"\"Summary.\n        detail\n        \"\"\"\n",
-	})
-	out, stderr, code := run(t, root, "long.py", "--body")
-	if code != 0 || stderr != "" {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
-	}
-	expectLines(t, out, "1-1104  def f()", "def f():", "    \"\"\"Summary.", "    ... docstring lines 3-1103 omitted (--doc)", "    pass")
-	out, stderr, code = run(t, root, "marker.py", "--numbered-body")
-	if code != 0 || !strings.Contains(stderr, "1 definitions shown without full body") || !strings.HasSuffix(out, "\n\t        ... docstring lines 1000-1001 omitted (--doc)\n") {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
-	}
-	out, stderr, code = run(t, root, "cut.py", "--numbered-body")
-	if code != 0 || !strings.Contains(stderr, "1 definitions shown without full body") || !strings.HasSuffix(out, "\n1000\t    def local():\n") {
-		t.Fatalf("code=%d stderr=%q suffix=%q", code, stderr, out[len(out)-60:])
-	}
-}
-
-func TestBodyLimitPreservesPreviousRange(t *testing.T) {
-	src := "class A:\n" + strings.Repeat("    pass\n", 988) + "    class D:\n" + strings.Repeat("        pass\n", 4) + "        def e(self):\n            pass\n" + strings.Repeat("        pass\n", 14)
-	root := project(t, map[string]string{"a.py": src})
-	out, stderr, code := run(t, root, "-k", "type,method", "--body")
-	want := "zazat: bodies cut at 1000 lines; 2 definitions shown without full body; narrow with PATH, --kind or --name, or use --no-limit\n"
-	if code != 0 || stderr != want || !strings.HasSuffix(out, "\na.py:990-1010  class D\n\na.py:995-996  def e(self)\n") {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
-	}
-}
-
 func TestContinuedDocstringBody(t *testing.T) {
 	root := project(t, map[string]string{"a.py": "def f():\n    \"\"\"\\\r\n    Summary.\r\n    Details.\r\n    \"\"\"\r\n"})
 	out, stderr, code := run(t, root, "--body")
@@ -1161,37 +1098,6 @@ func TestScanDisplayOrder(t *testing.T) {
 	}
 }
 
-func TestBodyBudgetAcrossFiles(t *testing.T) {
-	root := project(t, map[string]string{
-		"a.go": "package p\nfunc A() {\n" + strings.Repeat("\n", defaultBodyLimit-2) + "}\n",
-		"b.go": "package p\nfunc B() {}\n",
-	})
-	out, stderr, code := run(t, root, "--numbered-body")
-	if code != 0 || !strings.Contains(stderr, "bodies cut at 1000 lines; 1 definitions") ||
-		strings.Count(out, "\t") != defaultBodyLimit || !strings.HasSuffix(out, "1001\t}\n\nb.go:2  func B()\n") {
-		t.Fatalf("code=%d, numbered lines=%d, output ends with %q, stderr=%q",
-			code, strings.Count(out, "\t"), out[max(0, len(out)-60):], stderr)
-	}
-}
-
-func TestGrepBudgetAcrossFiles(t *testing.T) {
-	var source strings.Builder
-	source.WriteString("package p\n")
-	for i := range defaultBodyLimit / defaultMatchLimit {
-		fmt.Fprintf(&source, "func F%d() {\n%s}\n", i, strings.Repeat("// hit\n", defaultMatchLimit))
-	}
-	root := project(t, map[string]string{
-		"a.go": source.String(),
-		"b.go": "package p\nfunc B() {\n// hit\n}\n",
-	})
-	out, stderr, code := run(t, root, "--grep", "hit", "--limit", "101")
-	if code != 0 || !strings.Contains(stderr, "matching lines cut at 1000 lines; 1 definitions") ||
-		strings.Count(out, "\t// hit\n") != defaultBodyLimit || !strings.HasSuffix(out, "b.go:2-4  func B()\n") {
-		t.Fatalf("code=%d, matching lines=%d, output ends with %q, stderr=%q",
-			code, strings.Count(out, "\t// hit\n"), out[max(0, len(out)-60):], stderr)
-	}
-}
-
 func TestAmbiguityPastLimit(t *testing.T) {
 	root := project(t, map[string]string{
 		"a.py": "class A:\n    def run(self): pass\n    def reset(self): pass\n",
@@ -1199,12 +1105,12 @@ func TestAmbiguityPastLimit(t *testing.T) {
 		"c.py": "class C:\n    def run(self): pass\n",
 	})
 	out, stderr, code := run(t, root, "--name", "^run$", "--limit", "1")
-	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(stderr, "showing 1 of 3 definitions") ||
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(stderr, "zazat: --limit 1: definition 1 of 3 shown") ||
 		!strings.Contains(stderr, "run is defined in 3 containers: A, B, C") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, stderr)
 	}
 	out, stderr, code = run(t, root, "--name", "^(run|reset)$", "--limit", "1")
-	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(stderr, "showing 1 of 5 definitions") ||
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(stderr, "zazat: --limit 1: definition 1 of 5 shown") ||
 		strings.Contains(stderr, "is defined in") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, stderr)
 	}

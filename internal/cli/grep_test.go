@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -123,128 +122,6 @@ func TestGrepNestedDefinitionsKeepOwnLines(t *testing.T) {
 	}
 }
 
-const (
-	grepCapNotice   = "zazat: matching lines cut at 10 per definition; %d definitions shown without all matching lines; use a narrower --grep, PATH:LINE --body for a whole definition, or --no-limit\n"
-	grepTotalNotice = "zazat: matching lines cut at 1000 lines; %d definitions shown without all matching lines; narrow with PATH, --kind, --name or --grep, or use --no-limit\n"
-)
-
-func TestGrepPerDefinitionCap(t *testing.T) {
-	root := project(t, map[string]string{"a.py": "def a():\n" + strings.Repeat("    pass\n", 20) + "def b():\n" + strings.Repeat("    pass\n", 10) + "def c():\n" + strings.Repeat("    pass\n", 11)})
-	out, stderr, code := run(t, root, "--grep", "pass", "--name", "^[ac]$")
-	rows := lines(out)
-	if code != 0 || stderr != fmt.Sprintf(grepCapNotice, 2) || len(rows) != 2*(1+10+1) {
-		t.Fatalf("%d %q %d rows", code, stderr, len(rows))
-	}
-	if rows[11] != "\t... 10 more matching lines" || rows[23] != "\t... 1 more matching line" {
-		t.Errorf("markers: %q %q", rows[11], rows[23])
-	}
-	out, stderr, code = run(t, root, "--grep", "pass", "--name", "^b$")
-	if code != 0 || stderr != "" || len(lines(out)) != 11 {
-		t.Errorf("exactly 10: %d %q %d", code, stderr, len(lines(out)))
-	}
-	out, stderr, code = run(t, root, "--grep", "pass", "--name", "^a$", "--no-limit")
-	if code != 0 || stderr != "" || len(lines(out)) != 21 || strings.Contains(out, "more matching") {
-		t.Errorf("no limit: %d %q %d", code, stderr, len(lines(out)))
-	}
-}
-
-func TestGrepPerDefinitionCapJSON(t *testing.T) {
-	root := project(t, map[string]string{"a.py": "def a():\n" + strings.Repeat("    pass\n", 12) + "def b():\n    pass\n"})
-	out, stderr, code := run(t, root, "--grep", "pass", "--json")
-	rows := lines(out)
-	if code != 0 || stderr != fmt.Sprintf(grepCapNotice, 1) || len(rows) != 2 {
-		t.Fatalf("%d %q %q", code, stderr, out)
-	}
-	var a, b struct {
-		Matches        []match
-		MatchesOmitted int `json:"matches_omitted"`
-	}
-	if err := json.Unmarshal([]byte(rows[0]), &a); err != nil || len(a.Matches) != 10 || a.MatchesOmitted != 2 {
-		t.Errorf("a: %v %d %d", err, len(a.Matches), a.MatchesOmitted)
-	}
-	if err := json.Unmarshal([]byte(rows[1]), &b); err != nil || len(b.Matches) != 1 || strings.Contains(rows[1], "matches_omitted") {
-		t.Errorf("b: %v %s", err, rows[1])
-	}
-	out, _, _ = run(t, root, "--grep", "pass", "--json", "--no-limit")
-	if strings.Contains(out, "matches_omitted") || strings.Count(out, `"line"`) != 13 {
-		t.Error(out)
-	}
-}
-
-func manyDefs(count, lines int) string {
-	var src strings.Builder
-	for i := range count {
-		fmt.Fprintf(&src, "def f%03d():\n%s", i, strings.Repeat("    pass\n", lines))
-	}
-	return src.String()
-}
-
-func TestGrepLimits(t *testing.T) {
-	root := project(t, map[string]string{"a.py": manyDefs(100, 10) + "def tail():\n    pass\n    pass\n"})
-	out, stderr, code := run(t, root, "--grep", "pass", "--limit", "100")
-	if code != 0 || strings.Contains(stderr, "matching lines cut") || len(lines(out)) != 1100 {
-		t.Errorf("exact budget: %d %q %d", code, stderr, len(lines(out)))
-	}
-	out, stderr, code = run(t, root, "--grep", "pass", "--limit", "101")
-	if code != 0 || stderr != fmt.Sprintf(grepTotalNotice, 1) || !strings.HasSuffix(out, "a.py:1101-1103  def tail()\n") {
-		t.Errorf("text: %d %q %q", code, stderr, out[max(len(out)-80, 0):])
-	}
-	_, stderr, code = run(t, root, "--grep", "pass", "--limit", "101", "--body")
-	if code != 0 || stderr != "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies\n"+fmt.Sprintf(grepTotalNotice, 1) {
-		t.Errorf("body and cut notices: %d %q", code, stderr)
-	}
-	out, stderr, code = run(t, root, "--grep", "pass", "--limit", "101", "--json")
-	rows := lines(out)
-	if code != 0 || stderr != fmt.Sprintf(grepTotalNotice, 1) || len(rows) != 101 || strings.Contains(rows[100], `"matches"`) || !strings.Contains(rows[99], `"matches"`) {
-		t.Errorf("json: %d %q %d", code, stderr, len(rows))
-	}
-	out, stderr, code = run(t, root, "--grep", "pass", "--no-limit")
-	if code != 0 || stderr != "" || len(lines(out)) != 101+1002 {
-		t.Errorf("no limit: %d %q %d", code, stderr, len(lines(out)))
-	}
-	out, stderr, code = run(t, root, "--grep", "def f00[01]", "--limit", "1")
-	if code != 0 || stderr != "zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit (fields need -k field)\n" {
-		t.Errorf("limit: %d %q", code, stderr)
-	}
-	expectLines(t, out, "a.py:1-11  def f000()", "1\tdef f000():")
-}
-
-func TestGrepDefaultLimitIs50(t *testing.T) {
-	var src strings.Builder
-	for i := range 60 {
-		fmt.Fprintf(&src, "def f%02d(): pass\n", i)
-	}
-	root := project(t, map[string]string{"a.py": src.String()})
-	out, stderr, code := run(t, root, "--grep", "pass")
-	if code != 0 || len(lines(out)) != 100 || stderr != "zazat: showing 50 of 60 definitions (10 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit (fields need -k field)\n" {
-		t.Errorf("default: %d %d %q", code, len(lines(out)), stderr)
-	}
-	out, stderr, _ = run(t, root, "--grep", "pass", "--limit", "60")
-	if len(lines(out)) != 120 || stderr != "" {
-		t.Errorf("explicit: %d %q", len(lines(out)), stderr)
-	}
-	out, stderr, _ = run(t, root, "--grep", "pass", "--no-limit")
-	if len(lines(out)) != 120 || stderr != "" {
-		t.Errorf("no limit: %d %q", len(lines(out)), stderr)
-	}
-}
-
-func TestGrepSharedExtentsAfterCut(t *testing.T) {
-	root := project(t, map[string]string{"a.go": "package p\n" + goFuncs(100, 10) + "type T struct {\n\tF, G int // hit\n}\n"})
-	out, stderr, code := run(t, root, "--grep", "hit", "-k", "function,field", "--limit", "200")
-	if code != 0 || stderr != fmt.Sprintf(grepTotalNotice, 2) || !strings.HasSuffix(out, "a.go:1203  [T] F int\na.go:1203  [T] G int\n") {
-		t.Errorf("%d %q %q", code, stderr, out[max(len(out)-100, 0):])
-	}
-}
-
-func goFuncs(count, hits int) string {
-	var src strings.Builder
-	for i := range count {
-		fmt.Fprintf(&src, "func F%03d() {\n%s}\n", i, strings.Repeat("\t// hit\n", hits))
-	}
-	return src.String()
-}
-
 func TestGrepBodyFlags(t *testing.T) {
 	root := project(t, map[string]string{"a.py": grepPy})
 	const notice = "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies\n"
@@ -273,7 +150,7 @@ func TestGrepBodyFlags(t *testing.T) {
 		t.Errorf("invalid regexp: %d %q %q", code, stderr, out)
 	}
 	_, stderr, code = run(t, root, "--grep", "hit", "--body", "--limit", "1")
-	if code != 0 || !strings.HasPrefix(stderr, notice+"zazat: showing ") {
+	if code != 0 || !strings.HasPrefix(stderr, notice+"zazat: --limit 1: definition 1 of 2 shown; ") {
 		t.Errorf("limit notice: %d %q", code, stderr)
 	}
 	out, stderr, code = run(t, root, "a.py:99", "--grep", "hit", "--body")
@@ -309,7 +186,7 @@ func TestGrepLongLine(t *testing.T) {
 	a := strings.Repeat("a", 2000)
 	line := "\ts := \"" + a + "hit" + a + "\""
 	root := project(t, map[string]string{"a.go": "package p\nfunc A() {\n" + line + "\n}\nfunc B() {\n" + line + "\n}\n"})
-	window := "[... 1509 bytes omitted (--no-limit)]" + a[:498] + "hit" + a[:499] + "[... 1502 bytes omitted (--no-limit)]"
+	window := "[... 1509 bytes omitted (--max-columns 0)]" + a[:498] + "hit" + a[:499] + "[... 1502 bytes omitted (--max-columns 0)]"
 	out, stderr, code := run(t, root, "--grep", "hit", "--name", "^A$")
 	if code != 0 || stderr != clipNotice(1) {
 		t.Errorf("text: %d %q", code, stderr)
@@ -319,20 +196,24 @@ func TestGrepLongLine(t *testing.T) {
 	var row struct{ Matches []jsonMatch }
 	if err := json.Unmarshal([]byte(lines(out)[0]), &row); err != nil || stderr != clipNotice(2) ||
 		!reflect.DeepEqual(row.Matches, []jsonMatch{{match{3, window}, 3011}}) ||
-		!strings.Contains(out, `omitted (--no-limit)]","text_bytes_omitted":3011}]`) {
+		!strings.Contains(out, `omitted (--max-columns 0)]","text_bytes_omitted":3011}]`) {
 		t.Errorf("json: %v %q %s", err, stderr, out)
 	}
 	out, stderr, _ = run(t, root, "--grep", "hit", "--name", "^A$", "--no-limit")
-	if stderr != "" || !strings.Contains(out, "3\t"+line+"\n") {
-		t.Errorf("no limit: %q", stderr)
+	if stderr != clipNotice(1) || !strings.Contains(out, "3\t"+window+"\n") {
+		t.Errorf("--no-limit keeps the line cut: %q", stderr)
 	}
-	out, _, _ = run(t, root, "--grep", "hit", "--json", "--no-limit")
+	out, stderr, _ = run(t, root, "--grep", "hit", "--name", "^A$", "--max-columns", "0")
+	if stderr != "" || !strings.Contains(out, "3\t"+line+"\n") {
+		t.Errorf("max-columns 0: %q", stderr)
+	}
+	out, _, _ = run(t, root, "--grep", "hit", "--json", "--max-columns", "0")
 	if strings.Contains(out, "text_bytes_omitted") {
-		t.Error("json no limit reports omitted bytes")
+		t.Error("json --max-columns 0 reports omitted bytes")
 	}
 	_, stderr, _ = run(t, root, "--grep", "hit", "--limit", "1", "--body")
 	if want := "zazat: --grep prints matching lines, not bodies; use PATH:LINE --body for whole bodies\n" +
-		"zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit (fields need -k field)\n" +
+		"zazat: --limit 1: definition 1 of 2 shown; add --skip 1 to continue, narrow with PATH, --kind, --name or --grep, raise --limit, or use --no-limit (fields need -k field)\n" +
 		clipNotice(1); stderr != want {
 		t.Errorf("notice order: %q", stderr)
 	}
@@ -357,5 +238,5 @@ func TestGrepLongLineCRLFIgnoreCase(t *testing.T) {
 	if code != 0 || stderr != clipNotice(1) {
 		t.Errorf("%d %q", code, stderr)
 	}
-	expectLines(t, out, "a.go:2-4  func A()", "3\t[... 1509 bytes omitted (--no-limit)]"+a[:498]+"hit"+a[:499]+"[... 1502 bytes omitted (--no-limit)]")
+	expectLines(t, out, "a.go:2-4  func A()", "3\t[... 1509 bytes omitted (--max-columns 0)]"+a[:498]+"hit"+a[:499]+"[... 1502 bytes omitted (--max-columns 0)]")
 }

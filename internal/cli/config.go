@@ -57,12 +57,12 @@ func (o *options) match(d definition.Definition) bool {
 }
 
 type config struct {
-	args                                                         []string
-	opts                                                         *options
-	filter                                                       walk.Filter
-	format                                                       lineFormat
-	limit                                                        int
-	noLimit, jsonOutput, grepBodyNotice, fieldsHint, showVersion bool
+	args                                                []string
+	opts                                                *options
+	filter                                              walk.Filter
+	format                                              lineFormat
+	limit, skip, budget, maxColumns                     int
+	jsonOutput, grepBodyNotice, fieldsHint, showVersion bool
 }
 
 func parseConfig(args []string) (config, error) {
@@ -90,8 +90,10 @@ func parseConfig(args []string) (config, error) {
 	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
 	body := fs.Bool("body", false, "print each definition's source below its line")
 	numberedBody := fs.Bool("numbered-body", false, "print each definition's source with line numbers (implies --body)")
-	limit := fs.Int("limit", defaultLimit, "maximum number of definitions, 1 or more")
-	noLimit := fs.Bool("no-limit", false, "remove the definition, body, matching-line and line-length limits")
+	limit := fs.Int("limit", 0, "maximum number of definitions, 1 or more")
+	skip := fs.Int("skip", 0, "skip the first N definitions")
+	noLimit := fs.Bool("no-limit", false, "remove the output budget and the per-definition cap")
+	maxColumns := fs.Int("max-columns", defaultMaxColumns, "cut body and matching lines to N bytes when that shortens them")
 
 	if err := rejectFlagValues(fs, args); err != nil {
 		return config{}, err
@@ -117,6 +119,13 @@ func parseConfig(args []string) (config, error) {
 		case *limit < 0:
 			return config{}, fmt.Errorf("--limit must be 1 or more")
 		}
+	}
+
+	if *skip < 0 {
+		return config{}, fmt.Errorf("--skip must be 0 or more")
+	}
+	if *maxColumns < 0 {
+		return config{}, fmt.Errorf("--max-columns must be 0 or more")
 	}
 
 	if fs.Changed("max-depth") && *maxDepth < 0 {
@@ -178,11 +187,12 @@ func parseConfig(args []string) (config, error) {
 	if opts.grep, err = compile("--grep", *grep, *ignoreCase); err != nil {
 		return config{}, fmt.Errorf("%v", err)
 	}
-	if opts.grep != nil && !fs.Changed("limit") {
-		*limit = defaultGrepLimit
+	budget := outputBudget
+	if *noLimit {
+		budget = 0
 	}
 
-	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, noLimit: *noLimit, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
+	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{long: *long, noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, skip: *skip, budget: budget, maxColumns: *maxColumns, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
 }
 
 func rejectFlagValues(fs *pflag.FlagSet, args []string) error {

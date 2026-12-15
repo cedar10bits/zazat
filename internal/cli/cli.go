@@ -30,11 +30,11 @@ func resolveVersion(injected string, info *debug.BuildInfo, ok bool) string {
 	return "(devel)"
 }
 
-const defaultLimit = 200
-const defaultBodyLimit = 1000
-const defaultMatchLimit = 10
-const defaultGrepLimit = 50
-const defaultLineBytes = 1000
+const (
+	outputBudget            = 16000
+	minMatchesPerDefinition = 10
+	defaultMaxColumns       = 1000
+)
 
 func helpText() string {
 	return `zazat - list and search source definitions
@@ -48,6 +48,7 @@ Output is one definition per line:
 For one file PATH, the path is omitted; a one-line definition uses start only.
 start is the declaration line (decorators included); --doc moves it to the doc comment.
 Container is omitted if absent, already printed, or known from --in or the signature.
+Output stops at ` + strconv.Itoa(outputBudget) + ` bytes of stdout; the stderr notice gives the --skip N that continues it.
 Definitions inside function bodies are omitted: they cannot be referenced by name from outside.
 Exit status: 0 found, 1 no match, 2 error; an unreadable file or directory met during a walk exits 2 after printing the other results.
 
@@ -71,14 +72,16 @@ Options:
       --exported         only exported definitions
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
       --doc              start ranges at the leading doc comment and print docstrings in full
-      --body             print each definition's source below its line (` + strconv.Itoa(defaultBodyLimit) + ` lines max, ` + strconv.Itoa(defaultLineBytes) + ` bytes per line)
+      --body             print each definition's source below its line
       --numbered-body    print each definition's source with line numbers (implies --body)
       --grep REGEX       print matching source lines, numbered, under their innermost definition
-                         (` + strconv.Itoa(defaultMatchLimit) + ` lines per definition, ` + strconv.Itoa(defaultBodyLimit) + ` lines max, ` + strconv.Itoa(defaultLineBytes) + ` bytes per line;
+                         (` + strconv.Itoa(minMatchesPerDefinition) + `+ lines per definition, shared fairly within the output budget;
                          lines outside every listed definition are not printed)
                          body flags are ignored with a notice
-      --limit N          maximum number of definitions, 1 or more (default ` + strconv.Itoa(defaultLimit) + `; ` + strconv.Itoa(defaultGrepLimit) + ` with --grep)
-      --no-limit         remove the definition, body, matching-line and line-length limits
+      --limit N          maximum number of definitions, 1 or more
+      --skip N           skip the first N definitions (continue a cut output)
+      --no-limit         remove the ` + strconv.Itoa(outputBudget) + `-byte output budget and the per-definition cap (not --max-columns)
+      --max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default ` + strconv.Itoa(defaultMaxColumns) + `; 0 disables)
   -h, --help             show this help
       --version          show the version
 
@@ -106,6 +109,10 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "zazat %s\n", resolveVersion(version, info, ok))
 		return 0
 	}
+	return execute(cfg, cwd, stdout, stderr)
+}
+
+func execute(cfg config, cwd string, stdout, stderr io.Writer) int {
 	plan, argErrs := walk.Prepare(cwd, cfg.args, supported)
 	if argErrs != nil {
 		for _, line := range argErrorLines(cwd, argErrs) {
@@ -117,20 +124,33 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	out := bufio.NewWriter(stdout)
 	sink := newSink(out, cfg)
 	ambiguity := newAmbiguityTracker(cfg.opts)
-	o := outcome{opts: cfg.opts, grepBodyNotice: cfg.grepBodyNotice, fieldsHint: cfg.fieldsHint}
+	o := outcome{opts: cfg.opts, grepBodyNotice: cfg.grepBodyNotice, fieldsHint: cfg.fieldsHint, skip: cfg.skip, limit: cfg.limit, budget: cfg.budget, maxColumns: cfg.maxColumns}
+	passed := 0
 	res := scan(plan, cwd, cfg.opts, cfg.filter, func(defs []result, src []byte) {
 		o.total += len(defs)
 		ambiguity.add(defs)
-		if !cfg.noLimit {
-			defs = defs[:min(len(defs), cfg.limit-o.shown)]
+		skipped := min(len(defs), max(cfg.skip-(o.total-len(defs)), 0))
+		defs = defs[skipped:]
+		if cfg.limit > 0 && len(defs) > cfg.limit-passed {
+			defs = defs[:cfg.limit-passed]
+			o.limitCut = true
 		}
 		if len(defs) > 0 {
-			o.shown += len(defs)
+			passed += len(defs)
 			sink.write(defs, src)
 		}
 	})
+	sink.finish()
 	o.ambiguity = ambiguity.notice()
-	o.cut, o.capped, o.clipped = sink.counts()
+	o.outputStats = sink.summary()
+	o.limitCut = o.limitCut && o.shown == passed
+	o.omitPath = cfg.format.omitPath
+	o.json = cfg.jsonOutput
+	o.passed = passed
+	o.next = cfg.skip + passed
+	if o.cutAt > 0 {
+		o.next = cfg.skip + o.cutAt - 1
+	}
 	if err := out.Flush(); err != nil {
 		fmt.Fprintf(stderr, "zazat: write: %v\n", err)
 		return 2
@@ -138,14 +158,15 @@ func Run(args []string, cwd string, stdout, stderr io.Writer) int {
 	for _, line := range notices(o, res, cwd) {
 		fmt.Fprintln(stderr, line)
 	}
-	return exitCode(o.total, res)
+	return exitCode(o.total-o.skip, res)
 }
 
-func exitCode(total int, res scanResult) int {
+// exitCode takes the number of definitions left after --skip.
+func exitCode(remaining int, res scanResult) int {
 	if len(res.errs) > 0 || len(res.rangeErrors) > 0 {
 		return 2
 	}
-	if total == 0 {
+	if remaining <= 0 {
 		return 1
 	}
 	return 0

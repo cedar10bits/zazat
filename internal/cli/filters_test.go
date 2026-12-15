@@ -74,21 +74,27 @@ func TestJSONOutputModes(t *testing.T) {
 	}
 }
 
-func TestJSONBodyLimitSkipsLargeAndKeepsSmall(t *testing.T) {
-	root := project(t, map[string]string{"a.py": "def a():\n" + strings.Repeat("    pass\n", 999) + "def b():\n    pass\ndef c(): pass\n"})
-	out, err, code := run(t, root, "--json", "--body")
-	if code != 0 || !strings.Contains(err, "2 definitions shown without full body") {
-		t.Fatalf("%d %s", code, err)
+func TestJSONBodyBudget(t *testing.T) {
+	root := project(t, map[string]string{"a.py": "def a(): pass\ndef b():\n" + strings.Repeat("    pass\n", 2000) + "def c(): pass\n"})
+	out, stderr, code := run(t, root, "--json", "--body")
+	rows := lines(out)
+	if code != 0 || stderr != "zazat: output cut at 16000 bytes: definitions 1-3 of 3 shown, 2 without full body; add --skip 1 to continue, narrow with PATH, --kind or --name, or use --no-limit\n" ||
+		len(rows) != 3 || !strings.Contains(rows[0], `"body":"def a(): pass"`) || strings.Contains(rows[1], `"body"`) || strings.Contains(rows[2], `"body"`) {
+		t.Fatalf("%d %q %s", code, stderr, out)
 	}
-	rows := strings.Split(strings.TrimSpace(out), "\n")
-	if len(rows) != 3 || !strings.Contains(rows[0], `"body"`) || strings.Contains(rows[1], `"body"`) || strings.Contains(rows[2], `"body"`) {
-		t.Fatal(out)
+	out, stderr, code = run(t, root, "--json", "--body", "--skip", "1")
+	var row struct {
+		Name             string
+		Body             string
+		BodyLinesOmitted int `json:"body_lines_omitted"`
 	}
-	root = project(t, map[string]string{"a.py": "def a():\n" + strings.Repeat("    pass\n", 999) + "    pass\ndef b(): pass\n"})
-	out, err, code = run(t, root, "--json", "--body")
-	rows = strings.Split(strings.TrimSpace(out), "\n")
-	if code != 0 || !strings.Contains(err, "1 definitions") || strings.Contains(rows[0], `"body"`) || !strings.Contains(rows[1], `"body"`) {
-		t.Fatalf("%d %s %s", code, err, out)
+	if err := json.Unmarshal([]byte(out), &row); err != nil || code != 0 || len(out) > outputBudget || row.Name != "b" ||
+		stderr != "zazat: output cut at 16000 bytes: definition 2 of 3 shown, 1 without full body; add --skip 2 to continue, narrow with PATH, --kind or --name, or use --no-limit (fields need -k field)\n" {
+		t.Fatalf("%v %d %q %d", err, code, stderr, len(out))
+	}
+	shown := strings.Count(row.Body, "\n") + 1
+	if row.BodyLinesOmitted != 2001-shown || len(out)+len(`\n    pass`) <= outputBudget-len(`0`) {
+		t.Errorf("shown %d, omitted %d, %d bytes", shown, row.BodyLinesOmitted, len(out))
 	}
 }
 

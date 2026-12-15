@@ -37,7 +37,7 @@ zazat internal --name '^Extract' -k function,method
 - Without `-k`, fields are not shown. Use `-k field` to show them.
 - Local definitions inside function bodies are not printed, because they cannot be referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
 - A Python `self.x` assigned inside a method can be shown as a class field with `-k field`.
-- Output stops at 200 definitions; a notice on stderr gives the number omitted. Lift the limit with `--limit N` or `--no-limit`.
+- Output stops at 16000 bytes; a notice on stderr gives the `--skip N` that continues it. `--limit N` caps the number of definitions; `--no-limit` lifts the budget.
 - Bodies are not printed. Add `--body`.
 
 ## Read definitions from matching lines
@@ -49,7 +49,7 @@ zazat internal --grep 'Malformed'
 Matching lines are printed with line numbers under the innermost definition that contains them. Matching is purely textual and includes comments.
 
 - Matching lines outside any definition are not printed.
-- At most 10 lines per definition and 50 definitions, and a line longer than 1000 bytes is cut around its first match; lift all with `--no-limit`.
+- Matching lines are shared within the output budget, at least 10 per definition; `--no-limit` lifts the budget. A line longer than 1000 bytes is cut around its first match when the cut, marker included, is shorter; `--max-columns N` changes the length and `--max-columns 0` keeps lines whole.
 - A field is the owner of a matching line only with `-k field` or `--in`; otherwise the line belongs to its type.
 - To read a matching definition's body, use the next section.
 
@@ -61,7 +61,7 @@ Read a definition's body with `PATH:LINE[-END]`, using a line number from `--gre
 zazat internal/python/pyparse/parse.go:84 --body
 ```
 
-- `--body` prints at most 1000 lines and cuts a line longer than 1000 bytes, keeping its head; lift both limits with `--no-limit`.
+- `--body` shares the output budget; a definition larger than it ends with a `... lines N-M omitted (--no-limit)` line. A line longer than 1000 bytes is cut, keeping its head, when the cut, marker included, is shorter; `--max-columns 0` keeps lines whole.
 - A Python docstring is shown as its summary line only. `--doc` prints it in full and starts each range at the leading doc comment.
 
 ## List all members of a type
@@ -79,15 +79,15 @@ zazat internal/python/pyparse --in File
 `--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus:
 
 - `declared_type` for a field, constant or variable with a type annotation.
-- `body` with `--body`, and `body_bytes_omitted`, the bytes removed from lines longer than 1000 bytes, when any were removed.
-- `matches` with `--grep`. `matches_omitted` counts matching lines left out beyond 10 per definition, and `text_bytes_omitted` in a match counts the bytes removed from its text.
+- `body` with `--body`, and `body_bytes_omitted`, the bytes removed from lines longer than `--max-columns`, when any were removed. `body_lines_omitted` counts the lines left out when a definition is larger than the output budget. Definitions past the budget come without `body`.
+- `matches` with `--grep`. `matches_omitted` counts matching lines left out by the output budget, and `text_bytes_omitted` in a match counts the bytes removed from its text.
 
 Use `--no-limit` when piping to `jq`.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | No match. stderr: `zazat: no definitions found`, or `zazat: no definitions with matching lines` with `--grep` |
+| 1 | No match. stderr: `zazat: no definitions found`, or `zazat: no definitions with matching lines` with `--grep`, `zazat: --skip N skips all M definitions`, or `zazat: --skip N skips the only definition` |
 | 2 | Usage error (including an empty PATH), an unreadable PATH, or an invalid line range. A file or directory that cannot be read during a walk also exits 2, after the other results are printed and with the error on stderr |
 
 ## Use from a coding agent
@@ -110,10 +110,10 @@ Paste this into an agent instructions file such as `AGENTS.md` or `CLAUDE.md`.
   evidence enough; read the relevant range only when conditions or
   surrounding context are missing. When you need source, add `--body`
   (`--numbered-body` to cite lines) in the first query, and never copy its
-  `... docstring lines N-M omitted` marker, or a line cut with a
-  `[... N bytes omitted (--no-limit)]` marker, into an edit. Read `zazat
-  --help` only when you need something the synopsis lacks. Skip this when
-  the whole file must be read anyway.
+  `... omitted` marker lines (docstrings and cut bodies, in any indent), or a
+  line cut with a `[... N bytes omitted (--max-columns 0)]` marker, into an
+  edit. Read `zazat --help` only when you need something the synopsis
+  lacks. Skip this when the whole file must be read anyway.
 ````
 
 ## Benchmark

@@ -93,7 +93,7 @@ func TestAmbiguityNotice(t *testing.T) {
 			_, stderr, code := run(t, root, tc.args...)
 			want := tc.stderr
 			if tc.name == "limit does not hide it" {
-				want = "zazat: showing 1 of 2 definitions (1 omitted); narrow with PATH, --kind or --name, raise with --limit N, or use --no-limit (fields need -k field)\n" + "zazat: Open is defined in 2 containers: A, B; add --in TYPE to pick one\n"
+				want = "zazat: --limit 1: definition 1 of 2 shown; add --skip 1 to continue, narrow with PATH, --kind or --name, raise --limit, or use --no-limit (fields need -k field)\n" + "zazat: Open is defined in 2 containers: A, B; add --in TYPE to pick one\n"
 			}
 			if code != 0 || stderr != want {
 				t.Errorf("code=%d stderr=%q want %q", code, stderr, want)
@@ -116,7 +116,7 @@ func TestAmbiguityNoticeCountsDistinctContainers(t *testing.T) {
 func TestHintsOrder(t *testing.T) {
 	root := project(t, map[string]string{"a.go": hintsGo, "bad.go": "package p\nfunc (\n// Open\n"})
 	_, stderr, _ := run(t, root, "--name", "^Open$", "--limit", "1", "--no-signature")
-	want := []string{"zazat: showing 1 of 2", "zazat: Open is defined in 2 containers", "zazat: warning: syntax errors"}
+	want := []string{"zazat: --limit 1: definition 1 of 2 shown", "zazat: Open is defined in 2 containers", "zazat: warning: syntax errors"}
 	last := -1
 	for _, w := range want {
 		i := strings.Index(stderr, w)

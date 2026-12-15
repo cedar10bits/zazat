@@ -37,7 +37,7 @@ zazat internal --name '^Extract' -k function,method
 - `-k` を省くとフィールドは出ない。出すには `-k field`。
 - 関数本体の中のローカル定義は、外から名前で参照できないので出ない。ファイル全体を IIFE で囲んだ JS は何も出ない。
 - Python のメソッド内で代入される `self.x` は、`-k field` でクラスのフィールドとして表示できる。
-- 出力は 200 件まで。超えると stderr に省略した件数が出る。外すには `--limit N` か `--no-limit`。
+- 出力は 16000 バイトまで。超えると、続きを出す `--skip N` が stderr に出る。`--limit N` は件数の上限で、`--no-limit` は予算を外す。
 - 本文は出さない。`--body` で付ける。
 
 ## 一致行から定義を読む
@@ -49,7 +49,7 @@ zazat internal --grep 'Malformed'
 一致した行を、行番号付きでそれを囲む最も内側の定義の下に出す。字面だけを照合し、コメントも対象になる。
 
 - 定義の外にある一致行は出ない。
-- 定義ごとに 10 行、定義は 50 件まで。1000 バイトを超える行は最初の一致の周りを残して切る。外すには `--no-limit`。
+- 一致行は出力の予算の中で、定義ごとに 10 行以上を配分する。予算を外すには `--no-limit`。1000 バイトを超える行は、目印を含めても短くなるなら最初の一致の周りを残して切る。長さは `--max-columns N` で変え、`--max-columns 0` で切らない。
 - フィールドは `-k field` か `--in` を指定したときだけ、一致行の帰属先になる。それ以外では型に帰属する。
 - 一致した定義の本文を読むには、次の節を使う。
 
@@ -61,7 +61,7 @@ zazat internal --grep 'Malformed'
 zazat internal/python/pyparse/parse.go:84 --body
 ```
 
-- `--body` は 1000 行まで。1000 バイトを超える行は先頭を残して切る。外すには `--no-limit`。
+- `--body` も出力の予算に収める。予算より大きい定義は `... lines N-M omitted (--no-limit)` の行で終わる。1000 バイトを超える行は、目印を含めても短くなるなら先頭を残して切る。`--max-columns 0` で切らない。
 - Python の docstring は要約行だけ。`--doc` で全文を出し、範囲の開始も先頭の doc コメントに移す。
 
 ## 型の全メンバーを見る
@@ -79,15 +79,15 @@ zazat internal/python/pyparse --in File
 `--json` は JSON Lines で、1 定義を 1 オブジェクトにして出す。キーは `kind`、`subkind`、`name`、`container`、`qualified_name`、`signature`、`exported`、`language`、`path`、`start_line`、`end_line`、`doc_start_line`。次が加わる。
 
 - `declared_type`: 型注釈のあるフィールド・定数・変数。
-- `body`: `--body` のとき。1000 バイトを超える行から省いたバイト数があれば `body_bytes_omitted` も。
-- `matches`: `--grep` のとき。`matches_omitted` は定義ごとに 10 行を超えて省いた一致行の数、一致行の `text_bytes_omitted` はその `text` から省いたバイト数。
+- `body`: `--body` のとき。`--max-columns` を超える行から省いたバイト数があれば `body_bytes_omitted` も。定義が出力の予算より大きいときは、省いた行数を `body_lines_omitted` に入れる。予算を超えた後の定義には `body` を付けない。
+- `matches`: `--grep` のとき。`matches_omitted` は出力の予算で省いた一致行の数、一致行の `text_bytes_omitted` はその `text` から省いたバイト数。
 
 `jq` に渡すときは `--no-limit` を付ける。
 
 | 終了コード | 意味 |
 | --- | --- |
 | 0 | 成功 |
-| 1 | 一致なし。stderr に `zazat: no definitions found`、`--grep` では `zazat: no definitions with matching lines` |
+| 1 | 一致なし。stderr に `zazat: no definitions found`、`--grep` では `zazat: no definitions with matching lines`、`--skip` が全件を飛ばしたときは `zazat: --skip N skips all M definitions`、1 件だけを飛ばしたときは `zazat: --skip N skips the only definition` |
 | 2 | 使い方の誤り（空の PATH を含む）、読めない PATH、不正な行範囲。走査中に読めないファイルやディレクトリがあった場合も 2 で、他の結果を出力した後に stderr にエラーを出す |
 
 ## コーディングエージェントから使う
@@ -110,10 +110,10 @@ zazat internal/python/pyparse --in File
   evidence enough; read the relevant range only when conditions or
   surrounding context are missing. When you need source, add `--body`
   (`--numbered-body` to cite lines) in the first query, and never copy its
-  `... docstring lines N-M omitted` marker, or a line cut with a
-  `[... N bytes omitted (--no-limit)]` marker, into an edit. Read `zazat
-  --help` only when you need something the synopsis lacks. Skip this when
-  the whole file must be read anyway.
+  `... omitted` marker lines (docstrings and cut bodies, in any indent), or a
+  line cut with a `[... N bytes omitted (--max-columns 0)]` marker, into an
+  edit. Read `zazat --help` only when you need something the synopsis
+  lacks. Skip this when the whole file must be read anyway.
 ````
 
 ## ベンチマーク
