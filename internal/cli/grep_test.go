@@ -55,7 +55,7 @@ func TestGrepGoCommentsClosuresAndCR(t *testing.T) {
 		args []string
 		head string
 	}{
-		{[]string{"--grep", "hit"}, "a.go:5-7  func A()"},
+		{[]string{"--grep", "hit"}, "a.go:4-7  func A()"},
 		{[]string{"--grep", "hit", "--doc"}, "a.go:4-7  func A()"},
 	} {
 		out, stderr, code := run(t, root, tc.args...)

@@ -235,14 +235,17 @@ type matchWriter struct {
 func (w *matchWriter) write(defs []result, _ []byte) {
 	out, format, noLimit := w.out, w.format, w.noLimit
 	var shown *result
+	var shownDoc bool
 	var containers containerTracker
 	for i := range defs {
 		d := &defs[i]
 		format.containerPrinted = containers.printed(d.Definition)
-		w.line = appendLine(w.line[:0], d.Definition, format)
-		_, _ = out.Write(w.line)
 		// Equal extents receive identical matches, so one copy is enough.
 		if shown != nil && shown.DocStartLine == d.DocStartLine && shown.EndLine == d.EndLine {
+			f := format
+			f.doc = f.doc || shownDoc
+			w.line = appendLine(w.line[:0], d.Definition, f)
+			_, _ = out.Write(w.line)
 			continue
 		}
 		shown = d
@@ -258,6 +261,17 @@ func (w *matchWriter) write(defs []result, _ []byte) {
 		} else if omitted > 0 {
 			w.capped++
 		}
+		shownDoc = false
+		for _, m := range d.matches[:show] {
+			if m.Line >= d.DocStartLine && m.Line < d.StartLine {
+				shownDoc = true
+				break
+			}
+		}
+		f := format
+		f.doc = f.doc || shownDoc
+		w.line = appendLine(w.line[:0], d.Definition, f)
+		_, _ = out.Write(w.line)
 		for _, m := range d.matches[:show] {
 			text, _ := w.clipMatch(m.Text)
 			fmt.Fprintf(out, "%d\t%s\n", m.Line, text)

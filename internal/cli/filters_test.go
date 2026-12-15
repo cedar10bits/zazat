@@ -297,3 +297,21 @@ func TestNoIgnoreFlag(t *testing.T) {
 	}
 	expectLines(t, out, ".hidden.go:2  function  Hidden", "ignored.go:2  function  Ignored", "main.go:2  function  Main")
 }
+
+func TestGrepDocCommentMatchStartsHeadingAtDoc(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\n\n// needle docs\nfunc A() {\n\tx := 1\n}\n\nfunc B() {\n\t// needle body\n}\n"})
+	stdout, _, code := run(t, root, "a.go", "--grep", "needle", "-k", "function")
+	want := "3-6  func A()\n3\t// needle docs\n8-10  func B()\n9\t\t// needle body\n"
+	if code != 0 || stdout != want {
+		t.Errorf("code=%d stdout=%q want %q", code, stdout, want)
+	}
+}
+
+func TestGrepDocCommentMatchStartsDedupedHeadingAtDoc(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\n\n// needle docs\nvar F, G int\n"})
+	stdout, _, code := run(t, root, "a.go", "--grep", "needle", "-k", "variable")
+	want := "3-4  var F int\n3\t// needle docs\n3-4  var G int\n"
+	if code != 0 || stdout != want {
+		t.Errorf("code=%d stdout=%q want %q", code, stdout, want)
+	}
+}
