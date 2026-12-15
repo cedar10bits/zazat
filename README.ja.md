@@ -35,6 +35,7 @@ zazat internal --name '^Extract' -k function,method
 
 - 正規表現は部分一致で、アンカーは自分で付ける。
 - `-i` は大文字小文字を区別せず、`-F` はパターンを文字列そのものとして扱い、`-w` は単語の境界でだけ一致させる。`--name`、`-Q`、`--sig`、`--grep` に効く。
+- `--exported` は公開の定義だけ、`--unexported` はそれ以外だけを出す。同時に指定すると 2 で終わる。JS/TS の `protected` は非公開側、CommonJS の `module.exports` は使わない（CommonJS のトップレベル定義は `--unexported` にすべて出る）、Markdown の見出しは常に公開、Python は `__all__` がモジュール直下の公開・非公開を決める。
 - `-k` を省くとフィールドは出ない。出すには `-k field`。
 - 関数本体の中のローカル定義は、外から名前で参照できないので出ない。ファイル全体を IIFE で囲んだ JS は何も出ない。
 - Python のメソッド内で代入される `self.x` は、`-k field` でクラスのフィールドとして表示できる。

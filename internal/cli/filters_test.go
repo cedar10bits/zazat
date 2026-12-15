@@ -339,6 +339,26 @@ func TestGrepDocCommentMatchStartsDedupedHeadingAtDoc(t *testing.T) {
 	}
 }
 
+func TestExportedAndUnexportedConflict(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
+	stdout, stderr, code := run(t, root, "--exported", "--unexported")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "--exported and --unexported cannot be used together") {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestUnexportedVisibility(t *testing.T) {
+	root := project(t, map[string]string{
+		"a.py":  "__all__ = ['pub']\ndef pub(): pass\ndef hidden(): pass\n",
+		"b.md":  "# Title\n",
+		"c.cjs": "function top() {}\nmodule.exports = top\n",
+	})
+	out, _, code := run(t, root, "--unexported", "--no-signature")
+	if code != 0 || !strings.Contains(out, "a.py:3  function  hidden") || strings.Contains(out, "pub") || strings.Contains(out, "b.md") || !strings.Contains(out, "c.cjs:1  function  top") {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
 func TestFixedAndWordApplyToEveryPattern(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A(x int) { _ = \"a.b\" }\nfunc Ab() { _ = \"axb\" }\n"})
 	for _, tc := range []struct {

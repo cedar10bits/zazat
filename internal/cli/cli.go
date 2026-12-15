@@ -72,6 +72,10 @@ Options:
   -F, --fixed-strings    treat --name, -Q, --sig and --grep patterns as literal strings
   -w, --word-regexp      match --name, -Q, --sig and --grep patterns only at word boundaries
       --exported         only exported definitions
+      --unexported       only definitions that are not exported (with --exported: exit 2)
+                         JS/TS protected counts as not exported; CommonJS module.exports is not used,
+                         so CommonJS top-level definitions all match; Markdown headings never match;
+                         Python __all__ decides module-level visibility
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
       --doc              start ranges at the leading doc comment and print docstrings in full
       --body             print each definition's source below its line

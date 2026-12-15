@@ -22,6 +22,7 @@ type options struct {
 	grep            *regexp.Regexp
 	in              string
 	exported        bool
+	unexported      bool
 	body            bool
 	includeMinified bool
 }
@@ -38,7 +39,7 @@ func (o *options) match(d definition.Definition) bool {
 	if len(o.kinds) == 0 && o.in == "" && d.Kind == definition.Field {
 		return false
 	}
-	if o.exported && !d.Exported {
+	if o.exported && !d.Exported || o.unexported && d.Exported {
 		return false
 	}
 	if o.in != "" && d.Container != o.in {
@@ -88,6 +89,7 @@ func parseConfig(args []string) (config, error) {
 	fixed := fs.BoolP("fixed-strings", "F", false, "treat --name, -Q, --sig and --grep patterns as literal strings")
 	word := fs.BoolP("word-regexp", "w", false, "match --name, -Q, --sig and --grep patterns only at word boundaries")
 	exported := fs.Bool("exported", false, "only exported definitions")
+	unexported := fs.Bool("unexported", false, "only definitions that are not exported")
 	langs := fs.StringSlice("lang", nil, "filter by language, comma-separated: "+languageNames())
 	doc := fs.Bool("doc", false, "start ranges at the leading doc comment and print docstrings in full")
 	body := fs.Bool("body", false, "print each definition's source below its line")
@@ -123,6 +125,9 @@ func parseConfig(args []string) (config, error) {
 		}
 	}
 
+	if *exported && *unexported {
+		return config{}, fmt.Errorf("--exported and --unexported cannot be used together")
+	}
 	if *skip < 0 {
 		return config{}, fmt.Errorf("--skip must be 0 or more")
 	}
@@ -145,7 +150,7 @@ func parseConfig(args []string) (config, error) {
 		_, err := parseLanguage("")
 		return config{}, fmt.Errorf("%v", err)
 	}
-	opts := &options{in: *in, exported: *exported, body: *body || *numberedBody, includeMinified: *includeMinified}
+	opts := &options{in: *in, exported: *exported, unexported: *unexported, body: *body || *numberedBody, includeMinified: *includeMinified}
 	grepBodyNotice := false
 	if fs.Changed("grep") {
 		if *grep == "" {
