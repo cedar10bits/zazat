@@ -23,75 +23,73 @@ exit "${MOCK_RC:-0}"
 MOCK
 chmod +x "$tmp/claude"
 export CLAUDE_BIN="$tmp/claude" REPOS_DIR="$tmp/repos" PROMPT_FILE="$tmp/prompt"
-MODEL=mock-model "$W/run.sh" guide "$tmp/out space" new m1 1
+MODEL=mock-model "$W/run.sh" guide "$tmp/out space" zazat m1 1
 [[ $(head -1 "$tmp/prompt.args") = "$tmp/repos/md" ]]
 grep -qx mock-model "$tmp/prompt.args"
 [[ $(cat "$tmp/out space/.mode") = guide ]]
-[[ $(cat "$tmp/out space/new-m1-1.ans") = answer ]]
+[[ $(cat "$tmp/out space/zazat-m1-1.ans") = answer ]]
 grep -q '\.markdown \.md' "$tmp/prompt"
-"$W/run.sh" guide "$tmp/out space" old m1 1
-if grep -q '\.markdown' "$tmp/prompt"; then exit 1; fi
-if "$W/run.sh" help "$tmp/out space" new m1 1; then exit 1; fi
+if "$W/run.sh" guide "$tmp/out space" old m1 1; then exit 1; fi
+if "$W/run.sh" guide "$tmp/out space" new m1 1; then exit 1; fi
+if "$W/run.sh" help "$tmp/out space" zazat m1 1; then exit 1; fi
 if "$W/drive.sh" help "$tmp/out space"; then exit 1; fi
-if "$W/run.sh" help "$tmp/missing" new m1 1; then exit 1; fi
-"$W/run.sh" help "$tmp/help" new m1 1
+if "$W/run.sh" help "$tmp/missing" zazat m1 1; then exit 1; fi
+"$W/run.sh" help "$tmp/help" zazat m1 1
 grep -q 'zazat --help' "$tmp/prompt"
 "$W/run.sh" guide "$tmp/out space" r m1 1
 if grep -q 'zazat --help' "$tmp/prompt"; then exit 1; fi
 
 export MOCK_RC=7
-if "$W/run.sh" guide "$tmp/out space" new m1 2; then exit 1; fi
-[[ $(jq -r .rc "$tmp/out space/new-m1-2.time") = 7 ]]
+if "$W/run.sh" guide "$tmp/out space" zazat m1 2; then exit 1; fi
+[[ $(jq -r .rc "$tmp/out space/zazat-m1-2.time") = 7 ]]
 unset MOCK_RC
-"$W/run.sh" guide "$tmp/out space" new m1 2
-[[ $(jq -r .rc "$tmp/out space/new-m1-2.time") = 0 ]]
-(cd "$tmp" && CLAUDE_BIN=./claude "$W/run.sh" guide "$tmp/out space" new m1 3)
+"$W/run.sh" guide "$tmp/out space" zazat m1 2
+[[ $(jq -r .rc "$tmp/out space/zazat-m1-2.time") = 0 ]]
+(cd "$tmp" && CLAUDE_BIN=./claude "$W/run.sh" guide "$tmp/out space" zazat m1 3)
 "$W/summarize.sh" "$tmp/out space"
-[[ $(jq -s 'length' "$tmp/out space/summary.jsonl") = 5 ]]
+[[ $(jq -s 'length' "$tmp/out space/summary.jsonl") = 4 ]]
 
 export MOCK_RC=7
-if "$W/run.sh" guide "$tmp/out space" new m1 4; then exit 1; fi
-rm "$tmp/out space/new-m1-4.ans"
-: > "$tmp/out space/new-m1-4.jsonl"
+if "$W/run.sh" guide "$tmp/out space" zazat m1 4; then exit 1; fi
+rm "$tmp/out space/zazat-m1-4.ans"
+: > "$tmp/out space/zazat-m1-4.jsonl"
 "$W/summarize.sh" "$tmp/out space"
-jq -se 'map(select(.a == "new" and .r == "4")) | .[0] | .rc == 7 and .fn > 0 and .fp == 0 and (.ok|not)' "$tmp/out space/summary.jsonl" > /dev/null
+jq -se 'map(select(.a == "zazat" and .r == "4")) | .[0] | .rc == 7 and .fn > 0 and .fp == 0 and (.ok|not)' "$tmp/out space/summary.jsonl" > /dev/null
 
 mkdir "$tmp/self"
 for truth in "$W/tasks/"*.truth; do
   id=$(basename "$truth" .truth)
-  cp "$truth" "$tmp/self/new-$id-1.ans"
-  cp "$tmp/out space/new-m1-1.jsonl" "$tmp/self/new-$id-1.jsonl"
-  cp "$tmp/out space/new-m1-1.time" "$tmp/self/new-$id-1.time"
+  cp "$truth" "$tmp/self/zazat-$id-1.ans"
+  cp "$tmp/out space/zazat-m1-1.jsonl" "$tmp/self/zazat-$id-1.jsonl"
+  cp "$tmp/out space/zazat-m1-1.time" "$tmp/self/zazat-$id-1.time"
 done
-sed -E 's/^([^.]+)\.(.+)$/func (receiver *\1) \2()/; s/^/1. /' "$W/tasks/g2.truth" > "$tmp/self/new-g2-2.ans"
-cp "$tmp/self/new-g2-1.jsonl" "$tmp/self/new-g2-2.jsonl"
-cp "$tmp/self/new-g2-1.time" "$tmp/self/new-g2-2.time"
+sed -E 's/^([^.]+)\.(.+)$/func (receiver *\1) \2()/; s/^/1. /' "$W/tasks/g2.truth" > "$tmp/self/zazat-g2-2.ans"
+cp "$tmp/self/zazat-g2-1.jsonl" "$tmp/self/zazat-g2-2.jsonl"
+cp "$tmp/self/zazat-g2-1.time" "$tmp/self/zazat-g2-2.time"
 "$W/summarize.sh" "$tmp/self"
 jq -se 'length == 18 and all(.ok)' "$tmp/self/summary.jsonl" > /dev/null
 
-{ printf 'Here is the requested list:\n'; cat "$W/tasks/g2.truth"; printf 'This completes the requested list.\n'; } > "$tmp/self/new-g2-2.ans"
+{ printf 'Here is the requested list:\n'; cat "$W/tasks/g2.truth"; printf 'This completes the requested list.\n'; } > "$tmp/self/zazat-g2-2.ans"
 "$W/summarize.sh" "$tmp/self"
 jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | .ok and .fn == 0 and .fp == 0' "$tmp/self/summary.jsonl" > /dev/null
-printf 'extraName\n' >> "$tmp/self/new-g2-2.ans"
+printf 'extraName\n' >> "$tmp/self/zazat-g2-2.ans"
 "$W/summarize.sh" "$tmp/self"
 jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | (.ok|not) and .fn == 0 and .fp == 1' "$tmp/self/summary.jsonl" > /dev/null
 
 jq -se -f "$W/report.jq" "$tmp/self/summary.jsonl" > /dev/null
-jq -nc '["r","old","new"][] as $arm | ["g1","g2"][] as $task |
-  {a:$arm,t:$task,calls:(if $arm == "r" then 1 elif $arm == "new" then 2
-                       elif $task == "g1" then 2 else 8 end)}' |
+jq -nc '["r","zazat"][] as $arm | ["g1","g2"][] as $task |
+  {a:$arm,t:$task,calls:(if $arm == "r" then 1 elif $task == "g1" then 2 else 8 end)}' |
   jq -s -f "$W/ratio.jq" |
-  jq -e '.[0] | .lang == "Go" and .medians.old.calls == 5 and
-    (.ratios["old/r"].calls - 4 | fabs < 1e-9) and
-    (.ratios["new/r"].calls - 2 | fabs < 1e-9) and
-    (.ratios["new/old"].calls - 0.5 | fabs < 1e-9)' > /dev/null
+  jq -e '.[0] | .lang == "Go" and .medians.zazat.calls == 5 and
+    (.ratios["zazat/r"].calls - 4 | fabs < 1e-9) and
+    (.ratios | keys == ["zazat/r"])' > /dev/null
 
 unset MOCK_RC
 mkdir "$tmp/repos/go"
 git -C "$tmp/repos/go" init -q
 REPS=0 "$W/drive.sh" guide "$tmp/warm"
 [[ ! -s "$tmp/warm/summary.jsonl" ]]
-for arm in r old new; do
+for arm in r zazat; do
   [[ -s "$tmp/warm/warmup/$arm-g5-w.ans" ]]
 done
 
@@ -106,7 +104,7 @@ for repo in go py ts md; do
 done
 cat > "$tmp/shims/go" <<'MOCK'
 #!/bin/bash
-if [[ ${FAIL_BUILD:-} = 1 && $PWD = */new ]]; then exit 1; fi
+if [[ ${FAIL_BUILD:-} = 1 && $PWD = */zazat ]]; then exit 1; fi
 printf '#!/bin/bash\n' > "$3"
 chmod +x "$3"
 MOCK
@@ -130,17 +128,17 @@ if FAIL_BUILD=1 "$tmp/setup/bench/agent/setup.sh"; then exit 1; fi
 if FAIL_CORPUS=py "$tmp/setup/bench/agent/setup.sh"; then exit 1; fi
 [[ -d "$tmp/setup/bench/agent/repos/go/.git" && ! -e "$tmp/setup/bench/agent/repos/py" ]]
 "$tmp/setup/bench/agent/setup.sh"
-[[ $(wc -l < "$ARCHIVES" | tr -d ' ') = 3 ]]
+[[ $(wc -l < "$ARCHIVES" | tr -d ' ') = 2 ]]
 [[ $(grep -c '/go$' "$CORPUS_ARCHIVES") = 1 ]]
 "$tmp/setup/bench/agent/setup.sh"
-[[ $(wc -l < "$ARCHIVES" | tr -d ' ') = 3 ]]
+[[ $(wc -l < "$ARCHIVES" | tr -d ' ') = 2 ]]
 [[ $(grep -c '/go$' "$CORPUS_ARCHIVES") = 1 ]]
 for repo in go py ts md; do [[ -d "$tmp/setup/bench/agent/repos/$repo/.git" ]]; done
 
 command="zazat a | timeout 5 zazat b; bash -c 'zazat c'; echo zazat; /tmp/zazat; zazat_extra; myzazat"
-jq -n --arg command "$command" '{type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input:{command:$command}}]}}' > "$tmp/self/new-g2-3.jsonl"
-cp "$tmp/self/new-g2-1.ans" "$tmp/self/new-g2-3.ans"
-cp "$tmp/self/new-g2-1.time" "$tmp/self/new-g2-3.time"
+jq -n --arg command "$command" '{type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input:{command:$command}}]}}' > "$tmp/self/zazat-g2-3.jsonl"
+cp "$tmp/self/zazat-g2-1.ans" "$tmp/self/zazat-g2-3.ans"
+cp "$tmp/self/zazat-g2-1.time" "$tmp/self/zazat-g2-3.time"
 "$W/summarize.sh" "$tmp/self"
 jq -se 'map(select(.t == "g2" and .r == "3")) | .[0].zz == 4' "$tmp/self/summary.jsonl" > /dev/null
 

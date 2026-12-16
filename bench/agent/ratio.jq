@@ -24,6 +24,5 @@ def ratios($tasks; $num; $den):
 group_by(lang) | map(
   . as $runs | (group_by(.t)|map(medians)) as $tasks
   | {lang:($runs[0]|lang), medians:($runs|medians),
-     ratios:{"old/r":ratios($tasks;"old";"r"),"new/r":ratios($tasks;"new";"r"),
-             "new/old":ratios($tasks;"new";"old")}}
+     ratios:{"zazat/r":ratios($tasks;"zazat";"r")}}
 )

@@ -41,8 +41,7 @@ corpus() {
   mv "$tree" "$target"
 }
 
-build_arm old 5bdbcaf
-build_arm new ccb9fb0
+build_arm zazat ccb9fb0
 corpus go https://github.com/golang/go.git go1.27.5 src
 corpus py https://github.com/python/cpython.git v3.15.3 Lib
 corpus ts https://github.com/microsoft/TypeScript.git v6.0.3 src/compiler

@@ -5,8 +5,7 @@ Measure differences in accuracy, tool calls, tokens, wall time, and cost when Cl
 | Arm | Exploration tools |
 | --- | --- |
 | `r` | rg, grep |
-| `old` | rg, grep, zazat `5bdbcaf` |
-| `new` | rg, grep, zazat `ccb9fb0` (Markdown support) |
+| `zazat` | rg, grep, zazat `ccb9fb0` (Markdown support) |
 
 ## Setup
 
@@ -22,7 +21,7 @@ The following packages are also required to generate ground truth and run TypeSc
 npm install --prefix src/node --no-save --package-lock=false typescript@6.0.3 marked@18.4.1
 ```
 
-`setup.sh` extracts each revision with `git archive` and builds `bin/{old,new}/zazat` with `go build`. Each corpus is an independent Git repository rooted at the subdirectory in the table.
+`setup.sh` extracts the revision with `git archive` and builds `bin/zazat/zazat` with `go build`. Each corpus is an independent Git repository rooted at the subdirectory in the table.
 
 | Destination | Corpus | Version | Subdirectory |
 | --- | --- | --- | --- |
@@ -42,13 +41,13 @@ jq -s -f report.jq out/summary.jsonl
 jq -s -f ratio.jq out/summary.jsonl
 ```
 
-Each arm receives one warmup and five runs per task. Task order is shuffled on each repetition, and arm order cycles through all six permutations. Set `REPS` for repetitions, `MODEL` for the model (default `claude-sonnet-5-5`), `CLAUDE_BIN` for the CLI, and `REPOS_DIR` for the corpus parent directory. `run.sh` sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` to exclude the user's `CLAUDE.md` and `AGENTS.md` from trials.
+Each arm receives one warmup and five runs per task. Task order is shuffled on each repetition, and arm order alternates between the two permutations. Set `REPS` for repetitions, `MODEL` for the model (default `claude-sonnet-5-5`), `CLAUDE_BIN` for the CLI, and `REPOS_DIR` for the corpus parent directory. `run.sh` sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` to exclude the user's `CLAUDE.md` and `AGENTS.md` from trials.
 
 `out/` contains per-trial `<arm>-<task>-<rep>.jsonl`, `.err` for stderr, `.time` for timing and exit status, and `.ans` for answers. Warmups are in `out/warmup/`. Run the same command to resume after interruption. Run `./summarize.sh out` to repeat aggregation only. Scoring removes lines of four or more words ending in `. ! ? : ;` as explanatory prose, normalizes the answer, and requires the answer set to equal ground truth and the exit status to be 0.
 
 `summary.jsonl` records each trial for later analysis. `report.jq` and `ratio.jq` do not use `turns`, `bash`, `read`, `grep`, `denied`, `cwrite`, `cread`, or `api_ms`.
 
-`report.jq` reports correct counts and median metrics by task and arm. `ratio.jq` reports the median over all trials by language and arm, and the geometric mean by language of ratios of per-task medians (old/r, new/r, new/old), rounded to two decimal places. Only tasks with positive medians in both arms enter the geometric mean.
+`report.jq` reports correct counts and median metrics by task and arm. `ratio.jq` reports the median over all trials by language and arm, and the geometric mean by language of ratios of per-task medians (zazat/r), rounded to two decimal places. Only tasks with positive medians in both arms enter the geometric mean.
 
 `zz` counts zazat invocations in Bash commands.
 
@@ -84,7 +83,7 @@ SEED=1 ./truthgen/gen.sh --repick
 
 Ordinary regeneration preserves the specified positions. `--check` compares generated results with existing files. `--repick` redraws positions for g1, p1, s1, and m1. The default seed is 1.
 
-The original measurement used revisions `663d923` and `92ae69d`; the rewritten revisions above have the same program source.
+The measured binary predates `go fix` and a module path rename applied to the listed revision, so the two sources are not identical. The published run also interleaved a third arm using a pre-release development version of zazat; those trials are omitted from the results.
 
 ## Results
 

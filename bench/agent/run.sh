@@ -7,7 +7,7 @@ if [[ $# -ne 5 ]]; then
 fi
 mode=$1 out=$2 arm=$3 t=$4 rep=$5
 case $mode in help|guide) ;; *) echo 'mode must be help or guide' >&2; exit 1;; esac
-case $arm in r|old|new) ;; *) echo 'unknown arm' >&2; exit 1;; esac
+case $arm in r|zazat) ;; *) echo 'unknown arm' >&2; exit 1;; esac
 case $t in g*) repo=go;; p*) repo=py;; s*) repo=ts;; m*) repo=md;; *) echo 'unknown task' >&2; exit 1;; esac
 out=$(cd "$2" && pwd) || { echo "cannot access output directory: $2" >&2; exit 1; }
 [[ $t =~ ^(g[1-5]|[psm][1-4])$ && $rep =~ ^([1-9][0-9]*|w)$ ]] || exit 2
@@ -34,7 +34,7 @@ else
   if [ "$mode" = help ]; then
     head='Shell tools available: rg, grep, and zazat (a source definition lister; run `zazat --help` for usage).'
   else
-    case $arm in old) exts=".cjs .cts .go .js .jsx .mjs .mts .py .pyi .ts .tsx";; *) exts=".cjs .cts .go .js .jsx .markdown .md .mjs .mts .py .pyi .ts .tsx";; esac
+    exts=".cjs .cts .go .js .jsx .markdown .md .mjs .mts .py .pyi .ts .tsx"
     head=$(sed "s/@EXTS@/$exts/" "$W/zazat-guide.txt")
   fi
   extra=()

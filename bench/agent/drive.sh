@@ -15,13 +15,13 @@ if [[ ! $REPS =~ ^(0|[1-9][0-9]*)$ ]]; then
   exit 2
 fi
 tasks=(g1 g2 g3 g4 g5 p1 p2 p3 p4 s1 s2 s3 s4 m1 m2 m3 m4)
-perms=("r old new" "old new r" "new r old" "r new old" "new old r" "old r new")
-for a in r old new; do "$W/run.sh" "$mode" "$OUT/warmup" "$a" g5 w; done
+perms=("r zazat" "zazat r")
+for a in r zazat; do "$W/run.sh" "$mode" "$OUT/warmup" "$a" g5 w; done
 k=0
 for ((rep=1; rep<=REPS; rep++)); do
   order=$(printf '%s\n' "${tasks[@]}" | perl -MList::Util=shuffle -e "srand($rep); print shuffle(<STDIN>)")
   for t in $order; do
-    for a in ${perms[$((k % 6))]}; do "$W/run.sh" "$mode" "$OUT" "$a" "$t" "$rep"; done
+    for a in ${perms[$((k % 2))]}; do "$W/run.sh" "$mode" "$OUT" "$a" "$t" "$rep"; done
     k=$((k + 1))
   done
 done
