@@ -31,3 +31,5 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GoReleaser would pick the rc tag when both point at this commit.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
