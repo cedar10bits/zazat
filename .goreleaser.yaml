@@ -27,3 +27,23 @@ archives:
 
 release:
   prerelease: auto
+
+git:
+  ignore_tags:
+    - '*-rc*'
+
+changelog:
+  format: '{{ .Message }}'
+  filters:
+    include:
+      - '^(feat|fix|perf)(\(.+\))?!?:'
+  groups:
+    - title: Features
+      regexp: '^feat(\(.+\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\(.+\))?!?:'
+      order: 1
+    - title: Performance
+      regexp: '^perf(\(.+\))?!?:'
+      order: 2
