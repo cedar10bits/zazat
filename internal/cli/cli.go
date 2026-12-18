@@ -53,20 +53,13 @@ Definitions inside function bodies are omitted: they cannot be referenced by nam
 Exit status: 0 found, 1 no match, 2 error; an unreadable file or directory met during a walk exits 2 after printing the other results.
 
 Options:
+  Filters:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
                          fields are hidden by default; use -k field
       --sig REGEX        regexp matched against the signature
-  -g, --glob GLOB        glob matched against paths relative to each PATH; '!...' excludes (repeatable)
-      --max-depth N      maximum depth (1: direct children only)
-      --hidden           also walk hidden files and directories (.git is always skipped)
-      --no-ignore        do not apply .gitignore or .git/info/exclude (--hidden is separate)
-      --include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)
-                         explicitly named files bypass this minified check
-      --json             JSON Lines output; use --no-limit with jq
       --name REGEX       regexp matched against the name
   -Q, --qualified REGEX  regexp matched against the qualified name (Type.method)
       --in TYPE          exact container type, e.g. User or Outer.Inner; shows all kinds unless -k is set
-      --no-signature     show kind and qualified name without the signature
   -i, --ignore-case      make --name, -Q, --sig and --grep case-insensitive
   -F, --fixed-strings    treat --name, -Q, --sig and --grep patterns as literal strings
   -w, --word-regexp      match --name, -Q, --sig and --grep patterns only at word boundaries
@@ -76,6 +69,18 @@ Options:
                          so CommonJS top-level definitions all match; Markdown headings never match;
                          Python __all__ decides module-level visibility
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
+
+  Walk:
+  -g, --glob GLOB        glob matched against paths relative to each PATH; '!...' excludes (repeatable)
+      --max-depth N      maximum depth (1: direct children only)
+      --hidden           also walk hidden files and directories (.git is always skipped)
+      --no-ignore        do not apply .gitignore or .git/info/exclude (--hidden is separate)
+      --include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)
+                         explicitly named files bypass this minified check
+
+  Output:
+      --json             JSON Lines output; use --no-limit with jq
+      --no-signature     show kind and qualified name without the signature
       --doc              start ranges at the leading doc comment and print docstrings in full
       --body             print each definition's source below its line
       --numbered-body    print each definition's source with line numbers (implies --body)
@@ -83,10 +88,13 @@ Options:
                          (` + strconv.Itoa(minMatchesPerDefinition) + `+ lines per definition, shared fairly within the output budget;
                          lines outside every listed definition are not printed)
                          body flags are ignored with a notice
+      --max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default ` + strconv.Itoa(defaultMaxColumns) + `; 0 disables)
+
+  Paging:
       --limit N          maximum number of definitions, 1 or more
       --skip N           skip the first N definitions (continue a cut output)
       --no-limit         remove the ` + strconv.Itoa(outputBudget) + `-byte output budget and the per-definition cap (not --max-columns)
-      --max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default ` + strconv.Itoa(defaultMaxColumns) + `; 0 disables)
+
   -h, --help             show this help
       --version          show the version
 

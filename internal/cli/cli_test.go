@@ -815,6 +815,18 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestHelpGroupOrder(t *testing.T) {
+	help := helpText()
+	previous := -1
+	for _, heading := range []string{"  Filters:\n", "  Walk:\n", "  Output:\n", "  Paging:\n"} {
+		index := strings.Index(help, heading)
+		if index <= previous {
+			t.Fatalf("heading %q missing or out of order", heading)
+		}
+		previous = index
+	}
+}
+
 func TestUnknownFlagsAndNoShortForms(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
 	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"-b"}, {"-d"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--line-numbers"}} {
