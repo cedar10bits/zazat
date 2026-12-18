@@ -48,7 +48,7 @@ Output is one definition per line:
 For one file PATH, the path is omitted; a one-line definition uses start only.
 start is the declaration line (decorators included); --doc moves it to the doc comment.
 Container is omitted if absent, already printed, or known from --in or the signature.
-Output stops at ` + strconv.Itoa(outputBudget) + ` bytes of stdout; the stderr notice gives the --skip N that continues it.
+Text output stops at ` + strconv.Itoa(outputBudget) + ` bytes of stdout; the stderr notice gives the --skip N that continues it.
 Definitions inside function bodies are omitted: they cannot be referenced by name from outside.
 Exit status: 0 found, 1 no match, 2 error; an unreadable file or directory met during a walk exits 2 after printing the other results.
 
@@ -79,7 +79,7 @@ Options:
                          explicitly named files bypass this minified check
 
   Output:
-      --json             JSON Lines output; use --no-limit with jq
+      --json             JSON Lines output without an output budget
       --no-signature     show kind and qualified name without the signature
       --doc              start ranges at the leading doc comment and print docstrings in full
       --body             print each definition's source below its line
@@ -87,13 +87,13 @@ Options:
       --grep REGEX       print matching source lines, numbered, under their innermost definition
                          (` + strconv.Itoa(minMatchesPerDefinition) + `+ lines per definition, shared fairly within the output budget;
                          lines outside every listed definition are not printed)
-                         body flags are ignored with a notice
+                         --json has no budget or match cap. Body flags are ignored with a notice
       --max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default ` + strconv.Itoa(defaultMaxColumns) + `; 0 disables)
 
   Paging:
       --limit N          maximum number of definitions, 1 or more
       --skip N           skip the first N definitions (continue a cut output)
-      --no-limit         remove the ` + strconv.Itoa(outputBudget) + `-byte output budget and the per-definition cap (not --max-columns)
+      --no-limit         remove the ` + strconv.Itoa(outputBudget) + `-byte output budget and the per-definition cap (not --max-columns); redundant with --json
 
   -h, --help             show this help
       --version          show the version

@@ -225,7 +225,7 @@ func (b *budgetState) putPart(out io.Writer, chunk []byte) {
 	b.budgetCut = true
 }
 
-func (b *budgetState) countClipped(omitted bool) {
+func (b *outputStats) countClipped(omitted bool) {
 	if omitted {
 		b.clipped++
 	}
@@ -365,23 +365,17 @@ type jsonDefinition struct {
 	DocStartLine     int             `json:"doc_start_line"`
 	Body             *string         `json:"body,omitempty"`
 	BodyBytesOmitted int             `json:"body_bytes_omitted,omitempty"`
-	BodyLinesOmitted int             `json:"body_lines_omitted,omitempty"`
 	Matches          []jsonMatch     `json:"matches,omitempty"`
-	MatchesOmitted   int             `json:"matches_omitted,omitempty"`
 }
 
-// newJSONDefinition copies the strings of d so that a retained value does
-// not keep the file's definitions alive.
 func newJSONDefinition(d *definition.Definition, format lineFormat) jsonDefinition {
-	j := jsonDefinition{Kind: definition.Kind(strings.Clone(string(d.Kind))), Subkind: strings.Clone(d.Subkind), Name: strings.Clone(d.Name), QualifiedName: strings.Clone(d.QualifiedName()), Exported: d.Exported, Language: strings.Clone(d.Language), Path: strings.Clone(d.Path), StartLine: d.StartLine, EndLine: d.EndLine, DocStartLine: d.DocStartLine}
+	j := jsonDefinition{Kind: d.Kind, Subkind: d.Subkind, Name: d.Name, QualifiedName: d.QualifiedName(), Exported: d.Exported, Language: d.Language, Path: d.Path, StartLine: d.StartLine, EndLine: d.EndLine, DocStartLine: d.DocStartLine}
 	if d.Container != "" {
-		container := strings.Clone(d.Container)
-		j.Container = &container
+		j.Container = &d.Container
 	}
 	if !format.noSignature {
-		signature := strings.Clone(d.Signature)
-		j.Signature = &signature
-		j.DeclaredType = strings.Clone(d.DeclaredType)
+		j.Signature = &d.Signature
+		j.DeclaredType = d.DeclaredType
 	}
 	return j
 }
@@ -391,33 +385,16 @@ type jsonMatch struct {
 	TextBytesOmitted int `json:"text_bytes_omitted,omitempty"`
 }
 
-type encoder struct {
-	enc *json.Encoder
-	buf bytes.Buffer
-}
-
-func newEncoder() *encoder {
-	e := &encoder{}
-	e.enc = json.NewEncoder(&e.buf)
-	e.enc.SetEscapeHTML(false)
-	return e
-}
-
-// encode returns the JSON line of v; it is valid until the next call.
-func (e *encoder) encode(v any) []byte {
-	e.buf.Reset()
-	_ = e.enc.Encode(v)
-	return e.buf.Bytes()
-}
-
 type jsonWriter struct {
-	budgetState
+	outputStats
 	clipper
-	*encoder
+	enc    *json.Encoder
 	format lineFormat
-	out    io.Writer
 	body   bool
 }
+
+func (w *jsonWriter) finish()              {}
+func (w *jsonWriter) summary() outputStats { return w.outputStats }
 
 func (w *jsonWriter) write(defs []result, src []byte) {
 	var sourceLines [][]byte
@@ -425,95 +402,40 @@ func (w *jsonWriter) write(defs []result, src []byte) {
 		sourceLines = bytes.Split(src, []byte("\n"))
 	}
 	for _, d := range defs {
-		row := w.rows
-		w.rows++
-		if w.stopped {
-			continue
-		}
 		j := newJSONDefinition(d.Definition, w.format)
-		var lines []bodyLine
-		var parts []string
-		var omitted []int
-		if w.body && !w.headingOnly {
-			lines = bodyLines(*d.Definition, w.format, sourceLines)
-			parts, omitted = make([]string, len(lines)), make([]int, len(lines))
+		if w.body {
+			lines := bodyLines(*d.Definition, w.format, sourceLines)
+			parts := make([]string, len(lines))
 			for i, line := range lines {
-				parts[i], omitted[i] = w.clipper.body(line)
-			}
-			setBody(&j, parts, omitted, len(lines))
-		}
-		chunk := w.encode(&j)
-		switch {
-		case !w.headingOnly && w.fits(len(chunk)):
-			w.put(w.out, chunk)
-			for _, n := range omitted {
+				text, n := w.clipper.body(line)
+				parts[i] = text
+				j.BodyBytesOmitted += n
 				w.countClipped(n > 0)
 			}
-		case !w.headingOnly && row == 0 && w.body:
-			w.putPartialBody(&j, w.format.startLine(*d.Definition), lines, parts, omitted)
-		case !w.headingOnly && row == 0:
-			w.put(w.out, chunk)
-		default:
-			j.Body, j.BodyBytesOmitted = nil, 0
-			w.putHeading(w.out, w.encode(&j), row, w.body)
+			body := strings.Join(parts, "\n")
+			j.Body = &body
 		}
-	}
-}
-
-func setBody(j *jsonDefinition, parts []string, omitted []int, shown int) {
-	body := strings.Join(parts[:shown], "\n")
-	j.Body = &body
-	j.BodyBytesOmitted = 0
-	for _, n := range omitted[:shown] {
-		j.BodyBytesOmitted += n
-	}
-}
-
-// putPartialBody writes the longest leading part of the body that fits,
-// found by binary search: short of the whole body, every added line grows
-// the encoded size.
-func (w *jsonWriter) putPartialBody(j *jsonDefinition, start int, lines []bodyLine, parts []string, omitted []int) {
-	room := w.budget - w.used
-	encode := func(shown int) []byte {
-		setBody(j, parts, omitted, shown)
-		printed := start - 1
-		if shown > 0 {
-			printed = lines[shown-1].end
+		if w.re != nil {
+			j.Matches = make([]jsonMatch, len(d.matches))
+			for i, m := range d.matches {
+				text, n := w.clipper.match(m.Text)
+				j.Matches[i] = jsonMatch{match{m.Line, text}, n}
+				w.countClipped(n > 0)
+			}
 		}
-		j.BodyLinesOmitted = j.EndLine - printed
-		return w.encode(j)
-	}
-	high, size := 0, 0
-	for high < len(parts)-1 && size+len(parts[high])+1 <= room {
-		size += len(parts[high]) + 1
-		high++
-	}
-	low := 0
-	for low < high {
-		mid := (low + high + 1) / 2
-		if len(encode(mid)) <= room {
-			low = mid
-		} else {
-			high = mid - 1
-		}
-	}
-	w.putPart(w.out, encode(low))
-	for _, n := range omitted[:low] {
-		w.countClipped(n > 0)
+		_ = w.enc.Encode(&j)
+		w.shown++
 	}
 }
 
 type shownMatch struct {
-	line, omitted, cost int
-	text                string
+	line, omitted int
+	text          string
 }
 
-// grepRow is one --grep definition ready to write: its heading (the text
-// line, or the JSON object without matches) and its leading matches.
 // sums[i] is the cost of the first i matches.
 type grepRow struct {
 	heading   []byte
-	object    jsonDefinition
 	sameRange bool
 	total     int
 	matches   []shownMatch
@@ -526,20 +448,13 @@ type grepRow struct {
 type grepWriter struct {
 	budgetState
 	clipper
-	*encoder
 	format                  lineFormat
 	out                     io.Writer
-	json                    bool
 	chunk                   []byte
 	pending                 []grepRow
 	headings, floor, unkept int
 	floorFixed              bool
 }
-
-const (
-	jsonMatchesKey        = `,"matches":[`
-	jsonMatchesOmittedKey = `,"matches_omitted":`
-)
 
 func (w *grepWriter) write(defs []result, _ []byte) {
 	var shown *result
@@ -548,21 +463,16 @@ func (w *grepWriter) write(defs []result, _ []byte) {
 	for i := range defs {
 		d := &defs[i]
 		r := grepRow{total: len(d.matches)}
-		if w.json {
-			r.object = newJSONDefinition(d.Definition, w.format)
-			r.heading = bytes.Clone(w.encode(&r.object))
-		} else {
-			format := w.format
-			format.containerPrinted = containers.printed(d.Definition)
-			// Equal extents receive identical matches, so one copy is enough.
-			r.sameRange = shown != nil && shown.DocStartLine == d.DocStartLine && shown.EndLine == d.EndLine
-			if !r.sameRange {
-				shown = d
-				shownDoc = d.matches[0].Line < d.StartLine
-			}
-			format.doc = format.doc || shownDoc
-			r.heading = appendLine(nil, d.Definition, format)
+		format := w.format
+		format.containerPrinted = containers.printed(d.Definition)
+		// Equal extents receive identical matches, so one copy is enough.
+		r.sameRange = shown != nil && shown.DocStartLine == d.DocStartLine && shown.EndLine == d.EndLine
+		if !r.sameRange {
+			shown = d
+			shownDoc = d.matches[0].Line < d.StartLine
 		}
+		format.doc = format.doc || shownDoc
+		r.heading = appendLine(nil, d.Definition, format)
 		w.add(r, d.matches)
 	}
 }
@@ -610,13 +520,9 @@ func (w *grepWriter) keep(r *grepRow, matches []match, n, budget int) {
 		}
 		sm := shownMatch{line: m.Line}
 		sm.text, sm.omitted = w.clipper.match(m.Text)
-		if w.json {
-			sm.cost = len(w.encode(jsonMatch{match{sm.line, sm.text}, sm.omitted})) - 1
-		} else {
-			sm.cost = len(strconv.Itoa(sm.line)) + len(sm.text) + 2
-		}
+		cost := len(strconv.Itoa(sm.line)) + len(sm.text) + 2
 		r.matches = append(r.matches, sm)
-		r.sums = append(r.sums, r.sums[len(r.sums)-1]+sm.cost)
+		r.sums = append(r.sums, r.sums[len(r.sums)-1]+cost)
 	}
 }
 
@@ -631,15 +537,6 @@ func (w *grepWriter) cost(r *grepRow, c int) int {
 		return unaffordable
 	}
 	size := len(r.heading)
-	if w.json {
-		if shown > 0 {
-			size += len(jsonMatchesKey) + r.sums[shown] + shown
-		}
-		if r.total > shown {
-			size += len(jsonMatchesOmittedKey) + len(strconv.Itoa(r.total-shown))
-		}
-		return size
-	}
 	size += r.sums[shown]
 	if r.total > shown {
 		size += len(moreMatchesMarker(r.total - shown))
@@ -736,16 +633,6 @@ func (w *grepWriter) grepChunk(r *grepRow, shown int) []byte {
 	if r.sameRange {
 		return r.heading
 	}
-	if w.json {
-		r.object.Matches = make([]jsonMatch, shown)
-		for i, m := range r.matches[:shown] {
-			r.object.Matches[i] = jsonMatch{match{m.line, m.text}, m.omitted}
-		}
-		r.object.MatchesOmitted = r.total - shown
-		chunk := w.encode(&r.object)
-		r.object.Matches, r.object.MatchesOmitted = nil, 0
-		return chunk
-	}
 	w.chunk = append(w.chunk[:0], r.heading...)
 	for _, m := range r.matches[:shown] {
 		w.chunk = strconv.AppendInt(w.chunk, int64(m.line), 10)
@@ -763,10 +650,12 @@ func newSink(out io.Writer, cfg config) sink {
 	state := budgetState{budget: cfg.budget}
 	clip := clipper{maxColumns: cfg.maxColumns, re: cfg.opts.grep}
 	switch {
-	case cfg.opts.grep != nil:
-		return &grepWriter{budgetState: state, clipper: clip, encoder: newEncoder(), format: cfg.format, out: out, json: cfg.jsonOutput}
 	case cfg.jsonOutput:
-		return &jsonWriter{budgetState: state, clipper: clip, encoder: newEncoder(), format: cfg.format, out: out, body: cfg.opts.body}
+		enc := json.NewEncoder(out)
+		enc.SetEscapeHTML(false)
+		return &jsonWriter{clipper: clip, enc: enc, format: cfg.format, body: cfg.opts.body}
+	case cfg.opts.grep != nil:
+		return &grepWriter{budgetState: state, clipper: clip, format: cfg.format, out: out}
 	default:
 		return &definitionWriter{budgetState: state, clipper: clip, format: cfg.format, out: out, body: cfg.opts.body}
 	}

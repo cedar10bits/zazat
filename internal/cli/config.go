@@ -208,7 +208,7 @@ func parseConfig(args []string) (config, error) {
 		return config{}, fmt.Errorf("%v", err)
 	}
 	budget := outputBudget
-	if *noLimit {
+	if *noLimit || *jsonOutput {
 		budget = 0
 	}
 

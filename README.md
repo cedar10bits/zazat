@@ -42,10 +42,11 @@ By default the output is one definition per line: `path:start-end  [container] s
 - `--max-depth N` limits the walk depth; 1 lists direct children only.
 - Local definitions inside function bodies are not printed, because they cannot be
   referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
-- The output-size limit is 16000 bytes. A notice on stderr gives the `--skip N`
+- The text output-size limit is 16000 bytes. A notice on stderr gives the `--skip N`
   that continues it. `--limit N` caps the number of definitions. `--no-limit` removes
-  the output-size limit and the per-definition cap on `--grep` matches. It cannot
-  be combined with `--limit`.
+  the output-size limit and the per-definition cap on `--grep` matches.
+  `--json` already removes both. You can combine `--limit` with `--json` but not
+  with `--no-limit`.
 - Bodies are not printed. Add `--body`.
 
 ## Filters
@@ -86,7 +87,7 @@ contains them. Matching is purely textual and includes comments.
 
 - Matching lines outside any definition are not printed.
 - Matching lines share the output-size limit, with an allowance of at least 10 matches
-  per definition. `--no-limit` removes both limits.
+  per definition. `--no-limit` removes both limits; JSON output has neither.
 - A line longer than 1000 bytes is cut around its first match when the cut, marker
   included, is shorter. `--max-columns N` changes the length and `--max-columns 0`
   keeps lines whole.
@@ -105,7 +106,7 @@ definition.
 zazat internal/python/pyparse/lex.go:43 --body
 ```
 
-- `--body` shares the output-size limit. A definition larger than it ends with a
+- In text output, `--body` shares the output-size limit. A definition larger than it ends with a
   `... lines N-M omitted (--no-limit)` line. A line longer than 1000 bytes is cut,
   keeping its head, when the cut, marker included, is shorter. `--max-columns 0`
   keeps lines whole.
@@ -130,15 +131,13 @@ zazat internal/python/pyparse --in File
 
 - `declared_type` for a field, constant or variable with a type annotation.
 - `body` with `--body`, and `body_bytes_omitted`, the bytes removed from lines
-  longer than `--max-columns`, when any were removed. `body_lines_omitted` counts
-  the lines left out when a definition is larger than the output-size limit.
-  Definitions past the output-size limit come without `body`.
-- `matches` with `--grep`. `matches_omitted` counts matching lines left out by the
-  output-size limit, and `text_bytes_omitted` in a match counts the bytes removed
-  from its text.
+  longer than `--max-columns`, when any were removed.
+- `matches` with `--grep`, and `text_bytes_omitted` in a match counts the bytes
+  removed from its text.
 
-`--no-signature` omits both `signature` and `declared_type`. Use `--no-limit` when
-piping to `jq`.
+`--json` has no output-size limit or per-definition match cap; `--limit`, `--skip`
+and `--max-columns` still apply. `--no-signature` omits both `signature` and
+`declared_type`.
 
 | Exit code | Meaning                                                                             |
 | --------- | ----------------------------------------------------------------------------------- |

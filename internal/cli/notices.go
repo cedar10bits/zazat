@@ -124,6 +124,9 @@ func cutNotice(o outcome) string {
 	if o.shown == 1 {
 		shown = fmt.Sprintf("definition %d of %d shown", o.skip+1, o.total)
 	}
+	if o.json {
+		return fmt.Sprintf("zazat: %s: %s; add --skip %d to continue", cause, shown, o.next)
+	}
 	narrow := "narrow with PATH, --kind or --name"
 	if o.opts.grep != nil {
 		narrow = "narrow with PATH, --kind, --name or --grep"
@@ -141,10 +144,7 @@ func cutNotice(o outcome) string {
 	}
 	if o.capped > 0 && o.passed > 1 {
 		heading := "pass a heading's path:start-end"
-		switch {
-		case o.json:
-			heading = "pass a row's path:start_line-end_line"
-		case o.omitPath:
+		if o.omitPath {
 			heading = "pass FILE:START-END from a heading"
 		}
 		remedies = append(remedies, heading+" as PATH for more lines of one definition")

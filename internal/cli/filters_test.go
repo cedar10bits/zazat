@@ -37,7 +37,7 @@ func TestTraversalOptionsAndSignature(t *testing.T) {
 		}
 	}
 	out, _, _ := run(t, root, "--help")
-	for _, want := range []string{"'!...' excludes", "1: direct children only", "--sig", "--json", "--no-limit with jq", "PATH[:LINE[-END]]"} {
+	for _, want := range []string{"'!...' excludes", "1: direct children only", "--sig", "--json", "JSON Lines output without an output budget", "PATH[:LINE[-END]]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help missing %q", want)
 		}
@@ -75,27 +75,12 @@ func TestJSONOutputModes(t *testing.T) {
 	}
 }
 
-func TestJSONBodyBudget(t *testing.T) {
+func TestJSONBodyUnlimited(t *testing.T) {
 	root := project(t, map[string]string{"a.py": "def a(): pass\ndef b():\n" + strings.Repeat("    pass\n", 2000) + "def c(): pass\n"})
 	out, stderr, code := run(t, root, "--json", "--body")
 	rows := lines(out)
-	if code != 0 || stderr != "zazat: output cut at 16000 bytes: definitions 1-3 of 3 shown, 2 without full body; add --skip 1 to continue, narrow with PATH, --kind or --name, or use --no-limit\n" ||
-		len(rows) != 3 || !strings.Contains(rows[0], `"body":"def a(): pass"`) || strings.Contains(rows[1], `"body"`) || strings.Contains(rows[2], `"body"`) {
-		t.Fatalf("%d %q %s", code, stderr, out)
-	}
-	out, stderr, code = run(t, root, "--json", "--body", "--skip", "1")
-	var row struct {
-		Name             string
-		Body             string
-		BodyLinesOmitted int `json:"body_lines_omitted"`
-	}
-	if err := json.Unmarshal([]byte(out), &row); err != nil || code != 0 || len(out) > outputBudget || row.Name != "b" ||
-		stderr != "zazat: output cut at 16000 bytes: definition 2 of 3 shown, 1 without full body; add --skip 2 to continue, narrow with PATH, --kind or --name, or use --no-limit (fields need -k field)\n" {
-		t.Fatalf("%v %d %q %d", err, code, stderr, len(out))
-	}
-	shown := strings.Count(row.Body, "\n") + 1
-	if row.BodyLinesOmitted != 2001-shown || len(out)+len(`\n    pass`) <= outputBudget-len(`0`) {
-		t.Errorf("shown %d, omitted %d, %d bytes", shown, row.BodyLinesOmitted, len(out))
+	if code != 0 || stderr != "" || len(out) <= outputBudget || len(rows) != 3 || !strings.Contains(rows[1], `"body":`) || strings.Contains(out, "body_lines_omitted") {
+		t.Fatalf("code=%d stderr=%q bytes=%d rows=%d", code, stderr, len(out), len(rows))
 	}
 }
 

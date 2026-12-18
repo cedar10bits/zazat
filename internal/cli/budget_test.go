@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"regexp"
@@ -133,23 +132,6 @@ func TestFirstRowOverBudget(t *testing.T) {
 			}
 		})
 	}
-	out, _, _ := runBudget(t, 400, root, "--json", "--body")
-	var row struct {
-		Body             *string
-		BodyLinesOmitted int `json:"body_lines_omitted"`
-	}
-	if err := json.Unmarshal([]byte(out), &row); err != nil || row.Body == nil || row.BodyLinesOmitted == 0 ||
-		row.BodyLinesOmitted+strings.Count(*row.Body, "\n")+1 != 22 || len(out) > 400 || len(out)+len(`\n\tcall00()`) <= 400 {
-		t.Errorf("json: %v %d %s", err, len(out), out)
-	}
-	out, _, _ = runBudget(t, 5, root, "--json", "--body")
-	if !strings.Contains(out, `"body":"","body_lines_omitted":22}`) {
-		t.Errorf("json oversize: %s", out)
-	}
-	out, _, _ = runBudget(t, 5, root, "--json", "--grep", "call")
-	if !strings.Contains(out, `"doc_start_line":2,"matches_omitted":20}`) {
-		t.Errorf("json grep oversize: %s", out)
-	}
 }
 
 func TestBodyBudgetContinuesAfterPartialDefinition(t *testing.T) {
@@ -202,7 +184,7 @@ func TestBudgetDeterministicAcrossWorkers(t *testing.T) {
 	root := project(t, files)
 	original := runtime.GOMAXPROCS(0)
 	t.Cleanup(func() { runtime.GOMAXPROCS(original) })
-	for _, mode := range [][]string{nil, {"--body"}, {"--grep", "hit"}, {"--json", "--body"}, {"--json", "--grep", "hit"}} {
+	for _, mode := range [][]string{nil, {"--body"}, {"--grep", "hit"}} {
 		runtime.GOMAXPROCS(1)
 		wantOut, wantErr, _ := runBudget(t, 700, root, mode...)
 		runtime.GOMAXPROCS(original)
@@ -341,37 +323,19 @@ func TestGrepWaterFillingMatchesReference(t *testing.T) {
 	}
 }
 
-func TestGrepWaterFillingJSON(t *testing.T) {
-	root := project(t, map[string]string{"a.py": "def a():\n" + strings.Repeat("    pass\n", 12) + "def b():\n    pass\n"})
-	full, _, _ := run(t, root, "--grep", "pass", "--json", "--no-limit")
-	for _, tc := range []struct{ budget, shown, omitted int }{{len(full), 12, 0}, {len(full) - 1, 11, 1}, {len(full) - 11, 10, 2}} {
-		out, stderr, _ := runBudget(t, tc.budget, root, "--grep", "pass", "--json")
-		var a struct {
-			Matches        []match
-			MatchesOmitted int `json:"matches_omitted"`
-		}
-		rows := lines(out)
-		if err := json.Unmarshal([]byte(rows[0]), &a); err != nil || len(rows) != 2 || len(a.Matches) != tc.shown || a.MatchesOmitted != tc.omitted || len(out) > tc.budget {
-			t.Errorf("budget %d: %v %d %d %q", tc.budget, err, len(a.Matches), a.MatchesOmitted, stderr)
-		}
-	}
-}
-
 func TestGrepRowCostMatchesChunk(t *testing.T) {
 	long := strings.Repeat("é", 700) + "hit"
-	for _, asJSON := range []bool{false, true} {
-		w := newSink(io.Discard, config{opts: &options{grep: regexp.MustCompile("hit")}, budget: 1 << 30, maxColumns: 1000, jsonOutput: asJSON}).(*grepWriter)
-		d := &definition.Definition{Kind: "function", Name: "A", Path: "a.go", Signature: "func A()", Language: "go", StartLine: 1, EndLine: 40, DocStartLine: 1}
-		var matches []match
-		for i := range 15 {
-			matches = append(matches, match{Line: i + 2, Text: fmt.Sprintf("\t// hit \"<%d>\" %s", i, long)})
-		}
-		w.write([]result{{d, matches}}, nil)
-		r := &w.pending[0]
-		for c := range 17 {
-			if got, want := w.cost(r, c), len(w.grepChunk(r, min(c, r.total))); got != want {
-				t.Errorf("json=%t c=%d: cost %d, chunk %d", asJSON, c, got, want)
-			}
+	w := newSink(io.Discard, config{opts: &options{grep: regexp.MustCompile("hit")}, budget: 1 << 30, maxColumns: 1000}).(*grepWriter)
+	d := &definition.Definition{Kind: "function", Name: "A", Path: "a.go", Signature: "func A()", Language: "go", StartLine: 1, EndLine: 40, DocStartLine: 1}
+	var matches []match
+	for i := range 15 {
+		matches = append(matches, match{Line: i + 2, Text: fmt.Sprintf("\t// hit \"<%d>\" %s", i, long)})
+	}
+	w.write([]result{{d, matches}}, nil)
+	r := &w.pending[0]
+	for c := range 17 {
+		if got, want := w.cost(r, c), len(w.grepChunk(r, min(c, r.total))); got != want {
+			t.Errorf("c=%d: cost %d, chunk %d", c, got, want)
 		}
 	}
 }
@@ -501,5 +465,21 @@ func TestSinksWriteBeforeFinishWithoutBudget(t *testing.T) {
 	s.finish()
 	if out.Len() == 0 {
 		t.Error("finish wrote nothing")
+	}
+}
+
+func TestJSONUnlimitedAndPaging(t *testing.T) {
+	root := project(t, map[string]string{"a.go": goSource(numberedNames(300)...), "b.go": "package p\nfunc Grep() {\n" + strings.Repeat("println(1) // hit\n", 1500) + "}\n"})
+	out, stderr, code := run(t, root, "--json")
+	if code != 0 || stderr != "" || len(out) <= outputBudget || len(lines(out)) != 301 {
+		t.Fatalf("listing: code=%d stderr=%q bytes=%d rows=%d", code, stderr, len(out), len(lines(out)))
+	}
+	out, stderr, code = run(t, root, "--json", "--limit", "2", "--skip", "1")
+	if code != 0 || len(lines(out)) != 2 || stderr != "zazat: --limit 2: definitions 2-3 of 301 shown; add --skip 3 to continue\n" {
+		t.Fatalf("paging: code=%d stderr=%q output=%q", code, stderr, out)
+	}
+	out, stderr, code = run(t, root, "--json", "--grep", "hit")
+	if code != 0 || stderr != "" || strings.Count(out, `"text":`) != 1500 || strings.Contains(out, "matches_omitted") {
+		t.Fatalf("grep: code=%d stderr=%q matches=%d", code, stderr, strings.Count(out, `"text":`))
 	}
 }
