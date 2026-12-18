@@ -1,0 +1,478 @@
+[
+  {
+    "t": "g1",
+    "lang": "Go",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 14,
+      "zz": 0,
+      "chars": 13445,
+      "in": 161843,
+      "out": 5045,
+      "wall": 43.21,
+      "cost": 0.128374
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 5,
+      "zz": 5,
+      "chars": 3337,
+      "in": 50385,
+      "out": 2191,
+      "wall": 16.91,
+      "cost": 0.0394153
+    }
+  },
+  {
+    "t": "g2",
+    "lang": "Go",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 3,
+      "zz": 0,
+      "chars": 982,
+      "in": 32411,
+      "out": 686,
+      "wall": 8.22,
+      "cost": 0.0139665
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 4,
+      "zz": 3,
+      "chars": 2874,
+      "in": 43654,
+      "out": 663,
+      "wall": 7.83,
+      "cost": 0.0164217
+    }
+  },
+  {
+    "t": "g3",
+    "lang": "Go",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 3,
+      "zz": 0,
+      "chars": 1590,
+      "in": 32302,
+      "out": 481,
+      "wall": 7.4,
+      "cost": 0.0129146
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 1,
+      "zz": 1,
+      "chars": 1498,
+      "in": 16992,
+      "out": 166,
+      "wall": 3.64,
+      "cost": 0.0033668000000000005
+    }
+  },
+  {
+    "t": "g4",
+    "lang": "Go",
+    "r": {
+      "n": 5,
+      "ok": 4,
+      "lenient": 5,
+      "calls": 7,
+      "zz": 0,
+      "chars": 4243,
+      "in": 74902,
+      "out": 2308,
+      "wall": 21.18,
+      "cost": 0.0490074
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 5,
+      "zz": 3,
+      "chars": 4178,
+      "in": 63569,
+      "out": 1217,
+      "wall": 13.33,
+      "cost": 0.0343352
+    }
+  },
+  {
+    "t": "g5",
+    "lang": "Go",
+    "r": {
+      "n": 5,
+      "ok": 3,
+      "lenient": 3,
+      "calls": 5,
+      "zz": 0,
+      "chars": 8997,
+      "in": 57037,
+      "out": 1363,
+      "wall": 14.74,
+      "cost": 0.037942699999999996
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 4,
+      "zz": 3,
+      "chars": 4504,
+      "in": 47293,
+      "out": 1132,
+      "wall": 11.56,
+      "cost": 0.0281548
+    }
+  },
+  {
+    "t": "m1",
+    "lang": "Markdown",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 6,
+      "zz": 0,
+      "chars": 3050,
+      "in": 74497,
+      "out": 3950,
+      "wall": 28.75,
+      "cost": 0.0688697
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 2,
+      "chars": 10082,
+      "in": 31312,
+      "out": 1262,
+      "wall": 10.55,
+      "cost": 0.03708
+    }
+  },
+  {
+    "t": "m2",
+    "lang": "Markdown",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 1,
+      "zz": 0,
+      "chars": 519,
+      "in": 15721,
+      "out": 415,
+      "wall": 5.45,
+      "cost": 0.0069582
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 1,
+      "zz": 1,
+      "chars": 3010,
+      "in": 17764,
+      "out": 584,
+      "wall": 6.8,
+      "cost": 0.012648399999999999
+    }
+  },
+  {
+    "t": "m3",
+    "lang": "Markdown",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 8,
+      "zz": 0,
+      "chars": 13771,
+      "in": 86241,
+      "out": 2063,
+      "wall": 21.59,
+      "cost": 0.052472000000000005
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 7,
+      "zz": 0,
+      "chars": 4757,
+      "in": 76791,
+      "out": 1955,
+      "wall": 19.87,
+      "cost": 0.0433047
+    }
+  },
+  {
+    "t": "m4",
+    "lang": "Markdown",
+    "r": {
+      "n": 5,
+      "ok": 3,
+      "lenient": 3,
+      "calls": 8,
+      "zz": 0,
+      "chars": 9339,
+      "in": 89814,
+      "out": 3050,
+      "wall": 27.13,
+      "cost": 0.07793240000000001
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 4,
+      "lenient": 4,
+      "calls": 5,
+      "zz": 2,
+      "chars": 4116,
+      "in": 59832,
+      "out": 1344,
+      "wall": 15.56,
+      "cost": 0.0443594
+    }
+  },
+  {
+    "t": "p1",
+    "lang": "Python",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 17,
+      "zz": 0,
+      "chars": 40156,
+      "in": 123078,
+      "out": 4477,
+      "wall": 33.13,
+      "cost": 0.1351371
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 4,
+      "lenient": 5,
+      "calls": 4,
+      "zz": 4,
+      "chars": 4805,
+      "in": 53300,
+      "out": 1385,
+      "wall": 14.15,
+      "cost": 0.0335617
+    }
+  },
+  {
+    "t": "p2",
+    "lang": "Python",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 0,
+      "chars": 5313,
+      "in": 27822,
+      "out": 1092,
+      "wall": 9.72,
+      "cost": 0.0290821
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 1,
+      "chars": 3675,
+      "in": 26235,
+      "out": 636,
+      "wall": 6.88,
+      "cost": 0.0172208
+    }
+  },
+  {
+    "t": "p3",
+    "lang": "Python",
+    "r": {
+      "n": 5,
+      "ok": 2,
+      "lenient": 3,
+      "calls": 4,
+      "zz": 0,
+      "chars": 11504,
+      "in": 51455,
+      "out": 1270,
+      "wall": 14.36,
+      "cost": 0.0429808
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 3,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 1,
+      "chars": 8748,
+      "in": 27958,
+      "out": 654,
+      "wall": 7.88,
+      "cost": 0.0223612
+    }
+  },
+  {
+    "t": "p4",
+    "lang": "Python",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 4,
+      "zz": 0,
+      "chars": 2238,
+      "in": 41592,
+      "out": 738,
+      "wall": 10.11,
+      "cost": 0.0170918
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 3,
+      "zz": 4,
+      "chars": 1771,
+      "in": 34224,
+      "out": 515,
+      "wall": 6.97,
+      "cost": 0.012039300000000001
+    }
+  },
+  {
+    "t": "s1",
+    "lang": "TS",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 7,
+      "zz": 0,
+      "chars": 3436,
+      "in": 78604,
+      "out": 2947,
+      "wall": 24.01,
+      "cost": 0.054805999999999994
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 3,
+      "zz": 3,
+      "chars": 3826,
+      "in": 38989,
+      "out": 1120,
+      "wall": 10.36,
+      "cost": 0.0256368
+    }
+  },
+  {
+    "t": "s2",
+    "lang": "TS",
+    "r": {
+      "n": 5,
+      "ok": 2,
+      "lenient": 2,
+      "calls": 6,
+      "zz": 0,
+      "chars": 12624,
+      "in": 63382,
+      "out": 1741,
+      "wall": 15.4,
+      "cost": 0.0487446
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 3,
+      "zz": 2,
+      "chars": 13996,
+      "in": 38964,
+      "out": 1045,
+      "wall": 9.93,
+      "cost": 0.0384257
+    }
+  },
+  {
+    "t": "s3",
+    "lang": "TS",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 0,
+      "chars": 2132,
+      "in": 26728,
+      "out": 575,
+      "wall": 7,
+      "cost": 0.0137287
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 2,
+      "chars": 3230,
+      "in": 27725,
+      "out": 519,
+      "wall": 6.1,
+      "cost": 0.0152747
+    }
+  },
+  {
+    "t": "s4",
+    "lang": "TS",
+    "r": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 2,
+      "zz": 0,
+      "chars": 1526,
+      "in": 23982,
+      "out": 792,
+      "wall": 8.38,
+      "cost": 0.0162523
+    },
+    "zazat": {
+      "n": 5,
+      "ok": 5,
+      "lenient": 5,
+      "calls": 3,
+      "zz": 2,
+      "chars": 1649,
+      "in": 34721,
+      "out": 687,
+      "wall": 8.68,
+      "cost": 0.013605699999999998
+    }
+  }
+]

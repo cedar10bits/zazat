@@ -31,16 +31,24 @@ for f in "$D"/*.jsonl; do
   fp=$(comm -23 "$answer" "$expected" | awk 'END {print NR}')
   timing=null
   if [[ -f "$D/$b.time" ]]; then
-    timing=$(jq -c '{wall:(.end-.start), rc}' "$D/$b.time")
+    timing=$(jq -c '{wall:(.end-.start), rc, cc}' "$D/$b.time")
   fi
-  jq -sc --arg a "$a" --arg t "$t" --arg r "$r" --argjson fn "$fn" --argjson fp "$fp" --argjson timing "$timing" '
+  jq -sc --arg a "$a" --arg t "$t" --arg r "$r" --argjson fn "$fn" --argjson fp "$fp" --argjson timing "$timing" --rawfile answer "$answer" --rawfile expected "$expected" '
+    ($answer | split("\n") | map(select(length > 0))) as $answers
+    | ($expected | split("\n") | map(select(length > 0))) as $truth
+    | def matches($a; $t):
+        $a == $t or ($a | ascii_downcase) == ($t | ascii_downcase) or
+        (($a | contains(".") | not) and ($t | contains(".")) and
+         $a == ($t | split(".") | last) and
+         ([$truth[] | select((split(".") | last) == $a)] | length) == 1);
     (first(.[]|select(.type=="result")) // null) as $result
     | [.[]|select(.type=="assistant")|.message.content[]?|select(.type=="tool_use")] as $tools
     | [.[]|select(.type=="user")|.message.content[]?|select(.type=="tool_result")|.content
        |if type=="string" then . else (map(.text//"")|join("")) end|length] as $chars
     | $result.usage as $usage
-    | {a:$a,t:$t,r:$r,ok:($timing.rc==0 and $fn==0 and $fp==0),fn:$fn,fp:$fp,
-       wall:$timing.wall,rc:$timing.rc,
+    | {a:$a,t:$t,r:$r,ok:($timing.rc==0 and $fn==0 and $fp==0),
+       lenient:($timing.rc==0 and all($truth[]; . as $t | any($answers[]; matches(.; $t))) and all($answers[]; . as $a | any($truth[]; matches($a; .)))),fn:$fn,fp:$fp,
+       wall:$timing.wall,rc:$timing.rc,cc:$timing.cc,
        in:([$usage.input_tokens,$usage.cache_creation_input_tokens,$usage.cache_read_input_tokens]|add),
        cwrite:$usage.cache_creation_input_tokens,cread:$usage.cache_read_input_tokens,
        out:$usage.output_tokens,turns:$result.num_turns,calls:($tools|length),

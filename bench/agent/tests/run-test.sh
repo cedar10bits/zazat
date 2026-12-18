@@ -16,6 +16,11 @@ mkdir -p "$tmp/repos/md" "$tmp/out space" "$tmp/help"
 git -C "$tmp/repos/md" init -q
 cat > "$tmp/claude" <<'MOCK'
 #!/bin/bash
+if [[ ${1:-} = --version ]]; then
+  [[ ${MOCK_VERSION_RC:-0} = 0 ]] || exit "$MOCK_VERSION_RC"
+  printf '%s\n' '9.9.9 (Claude Code)'
+  exit 0
+fi
 printf '%s' "$2" > "$PROMPT_FILE"
 printf '%s\n' "$PWD" "$@" > "$PROMPT_FILE.args"
 printf '%s\n' '{"type":"result","result":"answer","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1},"num_turns":1,"permission_denials":[],"total_cost_usd":0,"duration_api_ms":1}'
@@ -28,7 +33,11 @@ MODEL=mock-model "$W/run.sh" guide "$tmp/out space" zazat m1 1
 grep -qx mock-model "$tmp/prompt.args"
 [[ $(cat "$tmp/out space/.mode") = guide ]]
 [[ $(cat "$tmp/out space/zazat-m1-1.ans") = answer ]]
-grep -q '\.markdown \.md' "$tmp/prompt"
+jq -e '.cc == "9.9.9"' "$tmp/out space/zazat-m1-1.time" > /dev/null
+if MOCK_VERSION_RC=7 "$W/run.sh" guide "$tmp/out space" zazat m1 5; then exit 1; fi
+[[ ! -e "$tmp/out space/zazat-m1-5.time" ]]
+grep -qF "$(tail -1 "$W/zazat-guide.txt")" "$tmp/prompt"
+diff <(tail -n +3 "$W/zazat-guide.txt") <(awk '/^````markdown$/ {f=1; next} /^````$/ {f=0} f' "$W/../../README.md")
 if "$W/run.sh" guide "$tmp/out space" old m1 1; then exit 1; fi
 if "$W/run.sh" guide "$tmp/out space" new m1 1; then exit 1; fi
 if "$W/run.sh" help "$tmp/out space" zazat m1 1; then exit 1; fi
@@ -42,12 +51,14 @@ if grep -q 'zazat --help' "$tmp/prompt"; then exit 1; fi
 export MOCK_RC=7
 if "$W/run.sh" guide "$tmp/out space" zazat m1 2; then exit 1; fi
 [[ $(jq -r .rc "$tmp/out space/zazat-m1-2.time") = 7 ]]
+jq -e '.cc == "9.9.9"' "$tmp/out space/zazat-m1-2.time" > /dev/null
 unset MOCK_RC
 "$W/run.sh" guide "$tmp/out space" zazat m1 2
 [[ $(jq -r .rc "$tmp/out space/zazat-m1-2.time") = 0 ]]
 (cd "$tmp" && CLAUDE_BIN=./claude "$W/run.sh" guide "$tmp/out space" zazat m1 3)
 "$W/summarize.sh" "$tmp/out space"
 [[ $(jq -s 'length' "$tmp/out space/summary.jsonl") = 4 ]]
+jq -se 'all(.cc == "9.9.9")' "$tmp/out space/summary.jsonl" > /dev/null
 
 export MOCK_RC=7
 if "$W/run.sh" guide "$tmp/out space" zazat m1 4; then exit 1; fi
@@ -66,8 +77,11 @@ done
 sed -E 's/^([^.]+)\.(.+)$/func (receiver *\1) \2()/; s/^/1. /' "$W/tasks/g2.truth" > "$tmp/self/zazat-g2-2.ans"
 cp "$tmp/self/zazat-g2-1.jsonl" "$tmp/self/zazat-g2-2.jsonl"
 cp "$tmp/self/zazat-g2-1.time" "$tmp/self/zazat-g2-2.time"
+jq 'del(.cc)' "$tmp/self/zazat-g2-1.time" > "$tmp/self/old.time"
+mv "$tmp/self/old.time" "$tmp/self/zazat-g2-1.time"
 "$W/summarize.sh" "$tmp/self"
 jq -se 'length == 18 and all(.ok)' "$tmp/self/summary.jsonl" > /dev/null
+jq -se 'any(.t == "g2" and .r == "1" and .cc == null)' "$tmp/self/summary.jsonl" > /dev/null
 
 { printf 'Here is the requested list:\n'; cat "$W/tasks/g2.truth"; printf 'This completes the requested list.\n'; } > "$tmp/self/zazat-g2-2.ans"
 "$W/summarize.sh" "$tmp/self"
@@ -75,8 +89,22 @@ jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | .ok and .fn == 0 and .fp 
 printf 'extraName\n' >> "$tmp/self/zazat-g2-2.ans"
 "$W/summarize.sh" "$tmp/self"
 jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | (.ok|not) and .fn == 0 and .fp == 1' "$tmp/self/summary.jsonl" > /dev/null
+jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | (.lenient|not)' "$tmp/self/summary.jsonl" > /dev/null
+
+sed 's/Conn.readChangeCipherSpec/conn.readChangeCipherSpec/; s/Conn.readClientHello/readClientHello/' "$W/tasks/g2.truth" > "$tmp/self/zazat-g2-2.ans"
+"$W/summarize.sh" "$tmp/self"
+jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | (.ok|not) and .lenient' "$tmp/self/summary.jsonl" > /dev/null
+sed 's/clientHandshakeState.readFinished/readFinished/' "$W/tasks/g2.truth" > "$tmp/self/zazat-g2-2.ans"
+"$W/summarize.sh" "$tmp/self"
+jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | (.ok|not) and (.lenient|not)' "$tmp/self/summary.jsonl" > /dev/null
+cp "$W/tasks/g2.truth" "$tmp/self/zazat-g2-2.ans"
+jq '.rc = 1' "$tmp/self/zazat-g2-2.time" > "$tmp/self/fail.time"
+mv "$tmp/self/fail.time" "$tmp/self/zazat-g2-2.time"
+"$W/summarize.sh" "$tmp/self"
+jq -se 'map(select(.t == "g2" and .r == "2")) | .[0] | (.ok|not) and (.lenient|not)' "$tmp/self/summary.jsonl" > /dev/null
 
 jq -se -f "$W/report.jq" "$tmp/self/summary.jsonl" > /dev/null
+jq -c 'del(.lenient)' "$tmp/self/summary.jsonl" | jq -se -f "$W/report.jq" | jq -e 'all(.[] | .r?, .zazat?; . == null or .lenient == null)' > /dev/null
 jq -nc '["r","zazat"][] as $arm | ["g1","g2"][] as $task |
   {a:$arm,t:$task,calls:(if $arm == "r" then 1 elif $task == "g1" then 2 else 8 end)}' |
   jq -s -f "$W/ratio.jq" |

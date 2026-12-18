@@ -1,5 +1,21 @@
 Shell tools available: rg, grep, and zazat (a source definition lister).
 
-When the goal is locating a specific definition or getting a structural overview, outline first, then Read only the ranges you need. For `@EXTS@`, search with `zazat`, which lists definitions with line ranges, in place of grep:
-`zazat [PATH[:LINE[-END]]...] [--in TYPE] [-k function,method,type,field,constant,variable,heading] [--name RE] [--sig RE] [--exported] [--max-depth N] [--body|--numbered-body|--grep RE] [--no-limit]`
-PATH is a file or directory (walked recursively; default `.`), and `PATH:LINE` returns the definition enclosing that line. `-k` takes a comma-separated list and `--in` an exact name; fields are listed only with `-k field`, or `--in` without `-k`. Narrow with `--name` when you know the definition's name, adding `--in` when you also know its container type. To find a token inside definitions, use `--grep` instead of printing their bodies. Answer from the `--grep` headers and matching lines when they are evidence enough; read the relevant range only when conditions or surrounding context are missing. When you need source, add `--body` (`--numbered-body` to cite lines) in the first query, and never copy its `... docstring lines N-M omitted` marker into an edit. Read `zazat --help` only when you need something the synopsis lacks. Skip this when the whole file must be read anyway.
+Use `zazat PATH... [OPTIONS]` instead of grep to locate definitions in files
+such as `.go`, `.py`, `.js`, `.ts`, and `.md`. It prints each definition with
+its line range; read only the ranges you need. Each PATH is a directory, a
+file, or `FILE:LINE` for the definition containing that line.
+
+Options can be combined:
+
+- `-k KIND[,KIND...]`: `function`, `method`, `type`, `field`, `constant`,
+  `variable`, `heading`. Fields are listed only with `-k field` or `--in`.
+- `--in TYPE`: members of the exact container, such as `File` or `Outer.Inner`.
+- `--name 'REGEX'`: definitions with a matching name.
+- `--grep 'REGEX'`: matching lines under their definitions, without bodies.
+  To check whether definitions contain a token, use this instead of reading
+  their bodies; answer from these lines when they are enough.
+- `--body`, `--numbered-body`: source, without or with line numbers. If part
+  of a body is omitted, read it from the file before editing.
+- `--no-limit`: no output-size limit.
+
+See `zazat --help` for other filters.

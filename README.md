@@ -157,37 +157,46 @@ and reports the error on stderr before exiting with code 2.
 Paste this into an agent instructions file such as `AGENTS.md` or `CLAUDE.md`.
 
 ````markdown
-- When the goal is locating a specific definition or getting a structural
-  overview, outline first, then Read only the ranges you need. For `.cjs
-  .cts .go .js .jsx .markdown .md .mjs .mts .py .pyi .ts .tsx`, search with
-  `zazat`, which lists definitions with line ranges, in place of grep:
-  `zazat [PATH[:LINE[-END]]...] [--in TYPE] [-k function,method,type,field,constant,variable,heading] [--name RE] [--sig RE] [--exported] [--max-depth N] [--body|--numbered-body|--grep RE] [--no-limit]`
-  PATH is a file or directory (walked recursively; default `.`), and
-  `PATH:LINE` returns the definition enclosing that line. `-k` takes a
-  comma-separated list and `--in` an exact name; fields are listed only with
-  `-k field`, or `--in` without `-k`. Narrow with `--name` when you know the
-  definition's name, adding `--in` when you also know its container type. To
-  find a token inside definitions, use `--grep` instead of printing their
-  bodies. Answer from the `--grep` headers and matching lines when they are
-  evidence enough; read the relevant range only when conditions or
-  surrounding context are missing. When you need source, add `--body`
-  (`--numbered-body` to cite lines) in the first query, and never copy its
-  `... omitted` marker lines (docstrings and cut bodies, in any indent), or a
-  line cut with a `[... N bytes omitted (--max-columns 0)]` marker, into an
-  edit. Read `zazat --help` only when you need something the synopsis
-  lacks. Skip this when the whole file must be read anyway.
+Use `zazat PATH... [OPTIONS]` instead of grep to locate definitions in files
+such as `.go`, `.py`, `.js`, `.ts`, and `.md`. It prints each definition with
+its line range; read only the ranges you need. Each PATH is a directory, a
+file, or `FILE:LINE` for the definition containing that line.
+
+Options can be combined:
+
+- `-k KIND[,KIND...]`: `function`, `method`, `type`, `field`, `constant`,
+  `variable`, `heading`. Fields are listed only with `-k field` or `--in`.
+- `--in TYPE`: members of the exact container, such as `File` or `Outer.Inner`.
+- `--name 'REGEX'`: definitions with a matching name.
+- `--grep 'REGEX'`: matching lines under their definitions, without bodies.
+  To check whether definitions contain a token, use this instead of reading
+  their bodies; answer from these lines when they are enough.
+- `--body`, `--numbered-body`: source, without or with line numbers. If part
+  of a body is omitted, read it from the file before editing.
+- `--no-limit`: no output-size limit.
+
+See `zazat --help` for other filters.
 ````
 
 ## Benchmark
 
-Source: the [agent benchmark](https://github.com/cedar10bits/zazat/blob/main/bench/agent/README.md) (with reproduction steps). Claude Code with `claude-sonnet-5-5` solved 17 source-exploration tasks, 5 runs each per tool set, with `zazat` usage described in the prompt when it was available. Measured on an Apple M2, started 2026-12-12. Corpora: Go 1.27.5 standard library, CPython v3.15.3 `Lib/`, the TypeScript v6.0.3 compiler, and rust-lang/book (`nostarch-third-printing`). A run is correct when its answer equals ground truth derived from a syntax tree (or a Markdown lexer) and the exit code is 0.
+Claude Code with `claude-sonnet-5-5` attempted 17 source-exploration tasks, with
+5 runs per tool set for each task.
 
-| Tools | Correct | Calls | Input tokens | Wall time (s) | Cost (USD) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| rg, grep | 75/85 | 477 | 5,598,986 | 2,157 | 5.96 |
-| rg, grep, zazat `ccb9fb0` | 85/85 | 277 | 3,527,391 | 851 | 2.60 |
+| Tools                     | Correct | Lenient | Calls | Input tokens | Wall time (s) | Cost (USD) |
+| ------------------------- | ------: | ------: | ----: | -----------: | ------------: | ---------: |
+| rg, grep                  |   74/85 |   76/85 |   485 |    5,346,309 |         1,537 |       4.10 |
+| rg, grep, zazat `73aa28c` |   81/85 |   84/85 |   290 |    3,543,968 |           903 |       2.27 |
 
-These are totals over all tasks, including incorrect runs. Per language, adding zazat cut the cost to about 0.5 to 0.7 of the rg/grep-only cost for all four corpora. This is a single model with few repetitions per task.
+Lenient scoring also accepts case differences and unqualified method names when the bare name is unique in the ground truth.
+
+These are totals over all tasks, including incorrect runs. When zazat was available,
+the prompt included the snippet above. For each language, the geometric mean of
+per-task median cost ratios (zazat versus rg/grep alone) was 0.48 to 0.82.
+Both arms ran interleaved on Claude Code 2.1.352. This is a single model with few
+repetitions per task. See the
+[agent benchmark](https://github.com/cedar10bits/zazat/blob/main/bench/agent/README.md)
+for methodology and reproduction steps.
 
 ## License
 

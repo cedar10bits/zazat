@@ -23,6 +23,8 @@ if [ -s "$o.ans" ] && [ -f "$o.time" ] && jq -e '.rc == 0' "$o.time" > /dev/null
 claude=${CLAUDE_BIN:-claude}
 claude=$(command -v "$claude") || exit 1
 case $claude in /*) ;; *) claude="$(pwd)/$claude";; esac
+cc=$("$claude" --version | awk '{print $1}')
+[[ -n $cc ]] || { echo 'Claude Code version is empty' >&2; exit 1; }
 cd "${REPOS_DIR:-$W/repos}/$repo" || exit 1
 status=$(git status --porcelain)
 [ -z "$status" ] || { echo "dirty repo $repo before $arm $t $rep" >&2; exit 1; }
@@ -34,8 +36,7 @@ else
   if [ "$mode" = help ]; then
     head='Shell tools available: rg, grep, and zazat (a source definition lister; run `zazat --help` for usage).'
   else
-    exts=".cjs .cts .go .js .jsx .markdown .md .mjs .mts .py .pyi .ts .tsx"
-    head=$(sed "s/@EXTS@/$exts/" "$W/zazat-guide.txt")
+    head=$(cat "$W/zazat-guide.txt")
   fi
   extra=()
   zt=",Bash(zazat:*)"
@@ -53,7 +54,7 @@ if [[ $arm != r ]]; then export PATH="$W/bin/$arm:$PATH"; fi
   --model "${MODEL:-claude-sonnet-5-5}" --setting-sources project --strict-mcp-config --tools "Read,Grep,Glob,Bash" \
   --allowedTools "$allow" ${extra[@]+"${extra[@]}"} --output-format stream-json --verbose < /dev/null > "$o.jsonl" 2> "$o.err" || rc=$?
 e=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
-echo "{\"start\":$s,\"end\":$e,\"rc\":$rc}" > "$o.time"
+jq -nc --argjson start "$s" --argjson end "$e" --argjson rc "$rc" --arg cc "$cc" '{start:$start,end:$end,rc:$rc,cc:$cc}' > "$o.time"
 status=$(git status --porcelain)
 [ -z "$status" ] || { echo "repo $repo dirtied by $arm $t $rep; inspect it before continuing" >&2; exit 1; }
 if [ "$rc" -ne 0 ]; then
