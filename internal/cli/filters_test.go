@@ -37,7 +37,7 @@ func TestTraversalOptionsAndSignature(t *testing.T) {
 		}
 	}
 	out, _, _ := run(t, root, "--help")
-	for _, want := range []string{"'!...' excludes", "1: direct children only", "--sig", "--json", "JSON Lines output without an output budget", "PATH[:LINE[-END]]"} {
+	for _, want := range []string{"'!...' excludes", "1: direct children only", "--sig", "--json", "JSON Lines output without an output budget or per-definition match cap", "PATH[:LINE[-END]]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help missing %q", want)
 		}

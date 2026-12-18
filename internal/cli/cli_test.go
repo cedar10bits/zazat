@@ -802,7 +802,7 @@ func TestHelp(t *testing.T) {
 		if strings.Contains(stdout, "--long") {
 			t.Errorf("%s: help mentions --long", flag)
 		}
-		for _, stale := range []string{"default 200", "lines max", "bytes per line", "line-length"} {
+		for _, stale := range []string{"default 200", "lines max", "bytes per line", "line-length", "Options:", "--json has no budget"} {
 			if strings.Contains(stdout, stale) {
 				t.Errorf("%s: help still has %q", flag, stale)
 			}
@@ -812,13 +812,18 @@ func TestHelp(t *testing.T) {
 		if !strings.Contains(stdout, bodyHelp) {
 			t.Errorf("%s: help lacks adjacent body options", flag)
 		}
+		for _, want := range []string{"--json             JSON Lines output without an output budget or per-definition match cap\n                         --limit, --skip and --max-columns still apply", "Body flags are ignored with a notice"} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("%s: help lacks %q", flag, want)
+			}
+		}
 	}
 }
 
 func TestHelpGroupOrder(t *testing.T) {
 	help := helpText()
 	previous := -1
-	for _, heading := range []string{"  Filters:\n", "  Walk:\n", "  Output:\n", "  Paging:\n"} {
+	for _, heading := range []string{"\nFilters:\n", "\nWalk:\n", "\nOutput:\n", "\nPaging:\n", "\nOther:\n"} {
 		index := strings.Index(help, heading)
 		if index <= previous {
 			t.Fatalf("heading %q missing or out of order", heading)

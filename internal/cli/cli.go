@@ -52,8 +52,7 @@ Text output stops at ` + strconv.Itoa(outputBudget) + ` bytes of stdout; the std
 Definitions inside function bodies are omitted: they cannot be referenced by name from outside.
 Exit status: 0 found, 1 no match, 2 error; an unreadable file or directory met during a walk exits 2 after printing the other results.
 
-Options:
-  Filters:
+Filters:
   -k, --kind LIST        filter by kind, comma-separated: ` + definition.KindNames() + `
                          fields are hidden by default; use -k field
       --sig REGEX        regexp matched against the signature
@@ -70,7 +69,7 @@ Options:
                          Python __all__ decides module-level visibility
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
 
-  Walk:
+Walk:
   -g, --glob GLOB        glob matched against paths relative to each PATH; '!...' excludes (repeatable)
       --max-depth N      maximum depth (1: direct children only)
       --hidden           also walk hidden files and directories (.git is always skipped)
@@ -78,8 +77,9 @@ Options:
       --include-minified also parse minified JavaScript and TypeScript (lines averaging 1000+ bytes)
                          explicitly named files bypass this minified check
 
-  Output:
-      --json             JSON Lines output without an output budget
+Output:
+      --json             JSON Lines output without an output budget or per-definition match cap
+                         --limit, --skip and --max-columns still apply
       --no-signature     show kind and qualified name without the signature
       --doc              start ranges at the leading doc comment and print docstrings in full
       --body             print each definition's source below its line
@@ -87,14 +87,15 @@ Options:
       --grep REGEX       print matching source lines, numbered, under their innermost definition
                          (` + strconv.Itoa(minMatchesPerDefinition) + `+ lines per definition, shared fairly within the output budget;
                          lines outside every listed definition are not printed)
-                         --json has no budget or match cap. Body flags are ignored with a notice
+                         Body flags are ignored with a notice
       --max-columns N    cut body and matching lines to N bytes when that, marker included, shortens them (default ` + strconv.Itoa(defaultMaxColumns) + `; 0 disables)
 
-  Paging:
+Paging:
       --limit N          maximum number of definitions, 1 or more
       --skip N           skip the first N definitions (continue a cut output)
       --no-limit         remove the ` + strconv.Itoa(outputBudget) + `-byte output budget and the per-definition cap (not --max-columns); redundant with --json
 
+Other:
   -h, --help             show this help
       --version          show the version
 
