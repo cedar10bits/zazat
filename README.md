@@ -15,6 +15,9 @@ Download the archive for your OS and CPU from
 [GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it,
 and put `zazat` somewhere on your PATH.
 
+The macOS binary is not signed or notarized, so Gatekeeper may block it when the archive was downloaded with a browser.
+Run `xattr -d com.apple.quarantine zazat` on the extracted binary to clear that.
+
 To build from source with Go 1.27 or later, clone the repository and run the following.
 
 ```sh
