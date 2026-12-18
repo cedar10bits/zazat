@@ -9,6 +9,23 @@ Markdown.
 Inspired by [zat](https://github.com/bglgwyng/zat), a code outline viewer for LLM
 coding agents. zazat is a separate Go program with its own parsers.
 
+```sh
+zazat main.go
+```
+
+```text
+10-17  func main()
+```
+
+```sh
+zazat main.go --grep Getwd
+```
+
+```text
+10-17  func main()
+11		cwd, err := os.Getwd()
+```
+
 ## Install
 
 Download the archive for your OS and CPU from

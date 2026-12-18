@@ -56,10 +56,27 @@ func TestReadmeExamples(t *testing.T) {
 
 	lineSuffix := regexp.MustCompile(`:[0-9]+$`)
 	var grep *regexp.Regexp
-	inShell, examples := false, 0
+	inShell, inOutput, examples := false, false, 0
+	var lastOutput, expected strings.Builder
 	scanner := bufio.NewScanner(f)
 	for lineNum := 1; scanner.Scan(); lineNum++ {
 		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if line == "```text" {
+			inOutput = true
+			expected.Reset()
+			continue
+		}
+		if inOutput {
+			if line == "```" {
+				inOutput = false
+				if expected.String() != lastOutput.String() {
+					t.Errorf("README line %d: example output differs: got %q, want %q", lineNum, lastOutput.String(), expected.String())
+				}
+			} else {
+				expected.WriteString(line + "\n")
+			}
+			continue
+		}
 		if line == "```sh" {
 			inShell = true
 			continue
@@ -88,6 +105,8 @@ func TestReadmeExamples(t *testing.T) {
 			}
 		}
 		stdout, stderr, code := run(t, root, args...)
+		lastOutput.Reset()
+		lastOutput.WriteString(stdout)
 		if code != 0 || stdout == "" {
 			t.Errorf("README line %d: exit %d, stdout %q, stderr %q", lineNum, code, stdout, stderr)
 		}
