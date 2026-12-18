@@ -238,13 +238,25 @@ func unknownFlagHint(fs *pflag.FlagSet, err error) string {
 	if !ok {
 		return ""
 	}
+	if name == "include" {
+		return "glob"
+	}
 	best, bestDistance := "", 3
-	fs.VisitAll(func(flag *pflag.Flag) {
-		distance := editDistance(name, flag.Name)
-		if distance < bestDistance && distance < len(name) {
-			best, bestDistance = flag.Name, distance
+	prefix, prefixCount := "", 0
+	consider := func(candidate string) {
+		if strings.HasPrefix(candidate, name) {
+			prefix, prefixCount = candidate, prefixCount+1
 		}
-	})
+		distance := editDistance(name, candidate)
+		if distance < bestDistance && distance < len(name) {
+			best, bestDistance = candidate, distance
+		}
+	}
+	fs.VisitAll(func(flag *pflag.Flag) { consider(flag.Name) })
+	consider("help")
+	if prefixCount == 1 {
+		return prefix
+	}
 	return best
 }
 

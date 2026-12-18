@@ -836,6 +836,13 @@ func TestUnknownFlagSuggestions(t *testing.T) {
 	for _, tc := range []struct{ flag, stderr string }{
 		{"--nme", "zazat: unknown flag: --nme\nzazat: did you mean --name?\n"},
 		{"--nme=value", "zazat: unknown flag: --nme\nzazat: did you mean --name?\n"},
+		{"--no-sig", "zazat: unknown flag: --no-sig\nzazat: did you mean --no-signature?\n"},
+		{"--hel", "zazat: unknown flag: --hel\nzazat: did you mean --help?\n"},
+		{"--hepl", "zazat: unknown flag: --hepl\nzazat: did you mean --help?\n"},
+		{"--inc", "zazat: unknown flag: --inc\nzazat: did you mean --include-minified?\n"},
+		{"--include", "zazat: unknown flag: --include\nzazat: did you mean --glob?\n"},
+		{"--no", "zazat: unknown flag: --no\n"},
+		{"--max", "zazat: unknown flag: --max\n"},
 		{"--zzzzzz", "zazat: unknown flag: --zzzzzz\n"},
 		{"-z", "zazat: unknown shorthand flag: 'z' in -z\n"},
 	} {
