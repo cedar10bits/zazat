@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -99,10 +100,18 @@ func parseConfig(args []string) (config, error) {
 	noLimit := fs.Bool("no-limit", false, "remove the output budget and the per-definition cap")
 	maxColumns := fs.Int("max-columns", defaultMaxColumns, "cut body and matching lines to N bytes when that shortens them")
 
+	for _, name := range []string{"name", "sig", "qualified", "in", "grep"} {
+		flag := fs.Lookup(name)
+		flag.Value = &singleValue{Value: flag.Value, name: name}
+	}
+
 	if err := rejectFlagValues(fs, args); err != nil {
 		return config{}, err
 	}
 	if err := fs.Parse(args); err != nil {
+		if repeated, ok := errors.AsType[repeatedFilter](err); ok {
+			return config{}, repeated
+		}
 		if hint := unknownFlagHint(fs, err); hint != "" {
 			return config{}, fmt.Errorf("%w\nzazat: did you mean --%s?", err, hint)
 		}
@@ -204,6 +213,24 @@ func parseConfig(args []string) (config, error) {
 	}
 
 	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, skip: *skip, budget: budget, maxColumns: *maxColumns, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
+}
+
+type repeatedFilter string
+
+func (f repeatedFilter) Error() string { return "--" + string(f) + " cannot be repeated" }
+
+type singleValue struct {
+	pflag.Value
+	name string
+	set  bool
+}
+
+func (v *singleValue) Set(value string) error {
+	if v.set {
+		return repeatedFilter(v.name)
+	}
+	v.set = true
+	return v.Value.Set(value)
 }
 
 func unknownFlagHint(fs *pflag.FlagSet, err error) string {

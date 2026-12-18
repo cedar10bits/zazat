@@ -399,3 +399,21 @@ func TestFixedAndWordApplyToEveryPattern(t *testing.T) {
 		t.Errorf("unfixed paren: code=%d", code)
 	}
 }
+
+func TestRepeatedSingleFilters(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package p\nfunc A() {}\n"})
+	for _, args := range [][]string{
+		{"--name=a", "--name", "b"}, {"--sig", "a", "--sig=b"},
+		{"-Q", "a", "--qualified", "b"}, {"--qualified=a", "-Q", "b"},
+		{"--in", "a", "--in", "b"}, {"--grep", "a", "--grep", "b"},
+	} {
+		_, stderr, code := run(t, root, args...)
+		flag, _, _ := strings.Cut(args[0], "=")
+		if flag == "-Q" {
+			flag = "--qualified"
+		}
+		if code != 2 || stderr != "zazat: "+flag+" cannot be repeated\n" {
+			t.Errorf("%v: %d %q", args, code, stderr)
+		}
+	}
+}

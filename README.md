@@ -70,6 +70,7 @@ zazat internal --name '^Extract' -k function,method
 
 - `--name` matches the name, `-Q` the qualified name (`Type.method`), and `--sig`
   the signature.
+- Each of `--name`, `--sig`, `--qualified`, `--in` and `--grep` may be specified once.
 - The regular expression is an unanchored match; add anchors yourself.
 - `-i` ignores case, `-F` treats the patterns as literal strings, and `-w` matches
   only at word boundaries. They apply to `--name`, `-Q`, `--sig` and `--grep`.
