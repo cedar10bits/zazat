@@ -1,14 +1,19 @@
 # zazat
 
-[日本語](https://github.com/cedar10bits/zazat/blob/main/README.ja.md)
+zazat lists and searches source code definitions (functions, methods, types, fields,
+constants, variables) and Markdown headings across directories. Coding agents and
+people can find a definition and read only the range they need, reducing tool calls
+and the amount of text read. Supported languages: Go, Python, TypeScript, JavaScript,
+Markdown.
 
-A CLI that lists and searches definitions (functions, methods, types, fields, constants, variables) in source code and headings in Markdown, across directories. Coding agents and people use it to locate a definition and read only the range they need, instead of grep followed by reading whole files, which cuts round trips and the amount of text read. Supported languages: Go, Python, TypeScript, JavaScript, Markdown.
-
-Inspired by [zat](https://github.com/bglgwyng/zat), a code outline viewer for LLM coding agents. zazat is a separate Go program with its own parsers.
+Inspired by [zat](https://github.com/bglgwyng/zat), a code outline viewer for LLM
+coding agents. zazat is a separate Go program with its own parsers.
 
 ## Install
 
-Download the archive for your OS and CPU from [GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it, and put `zazat` somewhere on your PATH.
+Download the archive for your OS and CPU from
+[GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it,
+and put `zazat` somewhere on your PATH.
 
 To build from source with Go 1.27 or later, clone the repository and run the following.
 
@@ -21,11 +26,38 @@ go install .
 By default the output is one definition per line: `path:start-end  [container] signature`.
 
 - When PATH is a single file the path is omitted, and a one-line definition prints only `start`.
-- Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`; `--no-ignore` turns that off (it does not imply `--hidden`).
+- Directories are walked recursively, honoring `.gitignore` and `.git/info/exclude`.
+  `--no-ignore` disables those rules.
 - Symlinks met during a walk are skipped; name a symlink as PATH to follow it.
-- `-g GLOB` filters by a glob matched against paths relative to each PATH, not the printed path (`zazat internal -g 'cli/*.go'`); a `!` prefix excludes.
-- Hidden files are included with `--hidden`.
-- JavaScript and TypeScript files whose average line length is 1000 bytes or more are skipped; `--include-minified` includes them.
+- `-g GLOB` filters by a glob matched against paths relative to each PATH, not the
+  printed path (`zazat internal -g 'cli/*.go'`); a `!` prefix excludes.
+- Hidden entries are skipped during directory walks. `--hidden` includes them
+  independently of `--no-ignore`.
+- During directory walks, JavaScript and TypeScript files whose average line length
+  is 1000 bytes or more are skipped. `--include-minified` includes them. A directly
+  specified file is read.
+- `--max-depth N` limits the walk depth; 1 lists direct children only.
+- Local definitions inside function bodies are not printed, because they cannot be
+  referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
+- The output-size limit is 16000 bytes. A notice on stderr gives the `--skip N`
+  that continues it. `--limit N` caps the number of definitions. `--no-limit` removes
+  the output-size limit and the per-definition cap on `--grep` matches. It cannot
+  be combined with `--limit`.
+- Bodies are not printed. Add `--body`.
+
+## Filters
+
+- `-k LIST` keeps the listed kinds: `function`, `method`, `type`, `field`, `constant`,
+  `variable`, `heading`. Fields are shown only with `-k field` or
+  [`--in`](#list-all-members-of-a-type).
+- A Python `self.x` assigned inside a method can be shown as a class field with `-k field`.
+- `--lang LIST` keeps the listed languages: `go`, `python` (`py`), `typescript` (`ts`),
+  `javascript` (`js`), `markdown` (`md`).
+- `--exported` keeps only exported definitions and `--unexported` only the rest.
+  Combining them exits with status 2.
+- For visibility, JS/TS `protected` counts as not exported, CommonJS `module.exports`
+  does not mark top-level definitions as exported, Markdown headings are always
+  exported, and a recognized Python `__all__` decides module-level visibility.
 
 ## Find by name
 
@@ -33,14 +65,11 @@ By default the output is one definition per line: `path:start-end  [container] s
 zazat internal --name '^Extract' -k function,method
 ```
 
+- `--name` matches the name, `-Q` the qualified name (`Type.method`), and `--sig`
+  the signature.
 - The regular expression is an unanchored match; add anchors yourself.
-- `-i` ignores case, `-F` treats the patterns as literal strings, and `-w` matches only at word boundaries. They apply to `--name`, `-Q`, `--sig` and `--grep`.
-- `--exported` keeps only exported definitions and `--unexported` only the rest; together they exit 2. JS/TS `protected` counts as not exported, CommonJS `module.exports` is not used (so CommonJS top-level definitions all match `--unexported`), Markdown headings are always exported, and a Python `__all__` decides module-level visibility.
-- Without `-k`, fields are not shown. Use `-k field` to show them.
-- Local definitions inside function bodies are not printed, because they cannot be referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
-- A Python `self.x` assigned inside a method can be shown as a class field with `-k field`.
-- Output stops at 16000 bytes; a notice on stderr gives the `--skip N` that continues it. `--limit N` caps the number of definitions; `--no-limit` lifts the budget.
-- Bodies are not printed. Add `--body`.
+- `-i` ignores case, `-F` treats the patterns as literal strings, and `-w` matches
+  only at word boundaries. They apply to `--name`, `-Q`, `--sig` and `--grep`.
 
 ## Read definitions from matching lines
 
@@ -48,23 +77,36 @@ zazat internal --name '^Extract' -k function,method
 zazat internal --grep 'Malformed'
 ```
 
-Matching lines are printed with line numbers under the innermost definition that contains them. Matching is purely textual and includes comments.
+Matching lines are printed with line numbers under the innermost definition that
+contains them. Matching is purely textual and includes comments.
 
 - Matching lines outside any definition are not printed.
-- Matching lines are shared within the output budget, at least 10 per definition; `--no-limit` lifts the budget. A line longer than 1000 bytes is cut around its first match when the cut, marker included, is shorter; `--max-columns N` changes the length and `--max-columns 0` keeps lines whole.
-- A field is the owner of a matching line only with `-k field` or `--in`; otherwise the line belongs to its type.
+- Matching lines share the output-size limit, with an allowance of at least 10 matches
+  per definition. `--no-limit` removes both limits.
+- A line longer than 1000 bytes is cut around its first match when the cut, marker
+  included, is shorter. `--max-columns N` changes the length and `--max-columns 0`
+  keeps lines whole.
+- A field is the owner of a matching line only with `-k field` or `--in`; otherwise
+  the line belongs to its type.
 - To read a matching definition's body, use the next section.
 
 ## Read a definition's body
 
-Read a definition's body with `PATH:LINE[-END]`, using a line number from `--grep` output.
+Read a definition's body with `PATH:LINE[-END]`, optionally using a line number
+from `--grep` output. The search above finds `Malformed` at line 43 of
+`internal/python/pyparse/lex.go`. Use the following command to read the enclosing
+definition.
 
 ```sh
-zazat internal/python/pyparse/parse.go:84 --body
+zazat internal/python/pyparse/lex.go:43 --body
 ```
 
-- `--body` shares the output budget; a definition larger than it ends with a `... lines N-M omitted (--no-limit)` line. A line longer than 1000 bytes is cut, keeping its head, when the cut, marker included, is shorter; `--max-columns 0` keeps lines whole.
-- A Python docstring is shown as its summary line only. `--doc` prints it in full and starts each range at the leading doc comment.
+- `--body` shares the output-size limit. A definition larger than it ends with a
+  `... lines N-M omitted (--no-limit)` line. A line longer than 1000 bytes is cut,
+  keeping its head, when the cut, marker included, is shorter. `--max-columns 0`
+  keeps lines whole.
+- A Python docstring is shown as its summary line only. `--doc` prints it in full
+  and starts each range at the leading doc comment.
 
 ## List all members of a type
 
@@ -78,19 +120,37 @@ zazat internal/python/pyparse --in File
 
 ## Machine-readable output and exit codes
 
-`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`, `container`, `qualified_name`, `signature`, `exported`, `language`, `path`, `start_line`, `end_line` and `doc_start_line`, plus:
+`--json` prints JSON Lines, one definition per object, with `kind`, `subkind`, `name`,
+`container`, `qualified_name`, `signature`, `exported`, `language`, `path`,
+`start_line`, `end_line` and `doc_start_line`, plus:
 
 - `declared_type` for a field, constant or variable with a type annotation.
-- `body` with `--body`, and `body_bytes_omitted`, the bytes removed from lines longer than `--max-columns`, when any were removed. `body_lines_omitted` counts the lines left out when a definition is larger than the output budget. Definitions past the budget come without `body`.
-- `matches` with `--grep`. `matches_omitted` counts matching lines left out by the output budget, and `text_bytes_omitted` in a match counts the bytes removed from its text.
+- `body` with `--body`, and `body_bytes_omitted`, the bytes removed from lines
+  longer than `--max-columns`, when any were removed. `body_lines_omitted` counts
+  the lines left out when a definition is larger than the output-size limit.
+  Definitions past the output-size limit come without `body`.
+- `matches` with `--grep`. `matches_omitted` counts matching lines left out by the
+  output-size limit, and `text_bytes_omitted` in a match counts the bytes removed
+  from its text.
 
-Use `--no-limit` when piping to `jq`.
+`--no-signature` omits both `signature` and `declared_type`. Use `--no-limit` when
+piping to `jq`.
 
-| Exit code | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | No match. stderr: `zazat: no definitions found`, or `zazat: no definitions with matching lines` with `--grep`, `zazat: --skip N skips all M definitions`, or `zazat: --skip N skips the only definition` |
-| 2 | Usage error (including an empty PATH), an unreadable PATH, or an invalid line range. A file or directory that cannot be read during a walk also exits 2, after the other results are printed and with the error on stderr |
+| Exit code | Meaning                                                                             |
+| --------- | ----------------------------------------------------------------------------------- |
+| 0         | Success                                                                             |
+| 1         | No match                                                                            |
+| 2         | Usage error (including an empty PATH), an unreadable path, or an invalid line range |
+
+Exit code 1 comes with one of these messages on stderr.
+
+- `zazat: no definitions found`
+- `zazat: no definitions with matching lines` with `--grep`
+- `zazat: --skip N skips all M definitions` when `--skip` skips every definition
+- `zazat: --skip N skips the only definition` when `--skip` skips the sole definition
+
+If a file or directory cannot be read during a walk, zazat prints the other results
+and reports the error on stderr before exiting with code 2.
 
 ## Use from a coding agent
 
@@ -131,4 +191,5 @@ These are totals over all tasks, including incorrect runs. Per language, adding 
 
 ## License
 
-MIT. Release archives include `THIRD_PARTY_LICENSES`, which collects the licenses of the dependencies and of Go itself.
+MIT. Release archives include `THIRD_PARTY_LICENSES`, which collects the licenses
+of the dependencies and of Go itself.
