@@ -827,6 +827,20 @@ func TestHelpGroupOrder(t *testing.T) {
 	}
 }
 
+func TestUnknownFlagSuggestions(t *testing.T) {
+	for _, tc := range []struct{ flag, stderr string }{
+		{"--nme", "zazat: unknown flag: --nme\nzazat: did you mean --name?\n"},
+		{"--nme=value", "zazat: unknown flag: --nme\nzazat: did you mean --name?\n"},
+		{"--zzzzzz", "zazat: unknown flag: --zzzzzz\n"},
+		{"-z", "zazat: unknown shorthand flag: 'z' in -z\n"},
+	} {
+		stdout, stderr, code := run(t, t.TempDir(), tc.flag)
+		if code != 2 || stdout != "" || stderr != tc.stderr {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q", tc.flag, code, stdout, stderr)
+		}
+	}
+}
+
 func TestUnknownFlagsAndNoShortForms(t *testing.T) {
 	root := project(t, map[string]string{"a.go": "package a\nfunc A() {}\n"})
 	for _, args := range [][]string{{"--bogus"}, {"-s"}, {"-b"}, {"-d"}, {"--signature"}, {"-n", "x"}, {"-m"}, {"-v"}, {"--line-numbers"}} {

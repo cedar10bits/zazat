@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -102,6 +103,9 @@ func parseConfig(args []string) (config, error) {
 		return config{}, err
 	}
 	if err := fs.Parse(args); err != nil {
+		if hint := unknownFlagHint(fs, err); hint != "" {
+			return config{}, fmt.Errorf("%w\nzazat: did you mean --%s?", err, hint)
+		}
 		return config{}, err
 	}
 	if *showVersion {
@@ -200,6 +204,41 @@ func parseConfig(args []string) (config, error) {
 	}
 
 	return config{args: fs.Args(), opts: opts, filter: filter, format: lineFormat{noSignature: *noSignature, containerKnown: opts.in != "", doc: *doc, numberedBody: *numberedBody}, limit: *limit, skip: *skip, budget: budget, maxColumns: *maxColumns, jsonOutput: *jsonOutput, grepBodyNotice: grepBodyNotice, fieldsHint: !fs.Changed("kind") && !fs.Changed("in")}, nil
+}
+
+func unknownFlagHint(fs *pflag.FlagSet, err error) string {
+	name, ok := strings.CutPrefix(err.Error(), "unknown flag: --")
+	if !ok {
+		return ""
+	}
+	best, bestDistance := "", 3
+	fs.VisitAll(func(flag *pflag.Flag) {
+		distance := editDistance(name, flag.Name)
+		if distance < bestDistance && distance < len(name) {
+			best, bestDistance = flag.Name, distance
+		}
+	})
+	return best
+}
+
+func editDistance(a, b string) int {
+	previous := make([]int, len(b)+1)
+	for j := range previous {
+		previous[j] = j
+	}
+	for i := range len(a) {
+		current := make([]int, len(b)+1)
+		current[0] = i + 1
+		for j := range len(b) {
+			cost := 0
+			if a[i] != b[j] {
+				cost = 1
+			}
+			current[j+1] = min(current[j]+1, previous[j+1]+1, previous[j]+cost)
+		}
+		previous = current
+	}
+	return previous[len(b)]
 }
 
 func rejectFlagValues(fs *pflag.FlagSet, args []string) error {
