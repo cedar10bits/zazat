@@ -333,8 +333,8 @@ func (l *lexer) token(depth int) Token {
 		}
 	default:
 		l.at++
-		if strings.ContainsRune("+-*/%@&|^~:=<>.,;()[]{}", rune(c)) || c == '!' && l.peek(0) == '=' {
-			for _, op := range [...]string{"**=", "//=", "<<=", ">>=", "...", "**", "//", "<<", ">>", "->", ":=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^="} {
+		if strings.ContainsRune("+-*/%@&|^~:=<>.,;()[]{}", rune(c)) || c == '!' && l.peek(0) == '=' || c == '?' && l.peek(0) == '?' {
+			for _, op := range [...]string{"**=", "//=", "<<=", ">>=", "...", "**", "//", "<<", ">>", "->", ":=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^=", "??"} {
 				if op[0] == c && len(l.src)-start >= len(op) && string(l.src[start:start+len(op)]) == op {
 					l.at = start + len(op)
 					break

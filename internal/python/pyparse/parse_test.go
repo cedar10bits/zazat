@@ -318,3 +318,27 @@ func TestParserReuseAfterPanic(t *testing.T) {
 		t.Fatalf("parse after panic differs from fresh parse: %v", err)
 	}
 }
+
+func TestCoalesceOperator(t *testing.T) {
+	for _, src := range []string{"X = a ?? b ?? c", `f"{a ?? b}"`, `t"{a ?? b}"`} {
+		f := mustParse(t, []byte(src))
+		if f.Malformed {
+			t.Errorf("%q: malformed", src)
+		}
+	}
+	f := mustParse(t, []byte("X = a ?? b ?? c"))
+	var ops []string
+	for _, tok := range f.Tokens {
+		if tok.Kind == Op {
+			ops = append(ops, f.Text(tok))
+		}
+	}
+	if !slices.Equal(ops, []string{"=", "??", "??"}) {
+		t.Errorf("operators=%q", ops)
+	}
+	for _, src := range []string{"a ??= b", "X = a?.b", "X = a?[b]", "X = a ? b", "X = a ???b"} {
+		if !mustParse(t, []byte(src)).Malformed {
+			t.Errorf("%q: expected malformed", src)
+		}
+	}
+}
