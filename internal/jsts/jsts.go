@@ -87,6 +87,9 @@ func (x *Extractor) Extract(path string, src []byte) (defs []definition.Definiti
 	defs = make([]definition.Definition, len(f.entries))
 	for i, en := range f.entries {
 		defs[i] = en.def
+		if en.def.Container == "" && f.exportNames[en.def.Name] {
+			defs[i].Exported = true
+		}
 	}
 	if f.hasSyntaxError(sf.Diagnostics()) {
 		err = definition.ErrSyntax
@@ -160,7 +163,7 @@ func hasModifier(n *ast.Node, kinds ...ast.Kind) bool {
 
 func (f *source) exported(n *ast.Node, name, container string) bool {
 	if container == "" {
-		return hasModifier(n, ast.KindExportKeyword) || f.exportNames[name]
+		return hasModifier(n, ast.KindExportKeyword)
 	}
 	if strings.HasPrefix(name, "#") {
 		return false
@@ -202,9 +205,9 @@ func (f *source) docStart(n *ast.Node, start, line int) int {
 	return line
 }
 
-func (f *source) emit(rng *ast.Node, at int, name, container string, kind definition.Kind, subkind, signature, declaredType string) {
+func (f *source) emit(rng *ast.Node, at int, name, container string, kind definition.Kind, subkind, signature, declaredType string) *definition.Definition {
 	if name == "" || name == "_" {
-		return
+		return nil
 	}
 	start := f.start(rng)
 	first, last := f.line(start), f.line(rng.End())
@@ -217,6 +220,7 @@ func (f *source) emit(rng *ast.Node, at int, name, container string, kind defini
 		Language: f.x.language, Path: f.path, StartLine: first, EndLine: max(first, last),
 		DocStartLine: f.docStart(rng, start, first),
 	}, at})
+	return &f.entries[len(f.entries)-1].def
 }
 
 func (f *source) named(n, name *ast.Node, container string, kind definition.Kind, subkind, signature, declaredType string) {
@@ -242,6 +246,11 @@ func (f *source) walk(n *ast.Node) {
 		f.named(n, n.Name(), "", definition.Type, "type_alias", f.render(n, f.topFrom(n), f.trimSep(n)), "")
 	case ast.KindVariableStatement:
 		f.variables(n)
+	case ast.KindBinaryExpression:
+		f.assignment(n)
+		for child := range n.IterChildren() {
+			f.walk(child)
+		}
 	case ast.KindFunctionExpression, ast.KindArrowFunction, ast.KindMethodDeclaration,
 		ast.KindConstructor, ast.KindGetAccessor, ast.KindSetAccessor, ast.KindClassStaticBlockDeclaration,
 		ast.KindClassExpression, ast.KindVariableDeclarationList:
@@ -264,6 +273,11 @@ func (f *source) aggregate(n *ast.Node) {
 	case ast.KindEnumDeclaration:
 		subkind = "enum"
 	}
+	f.named(n, n.Name(), "", definition.Type, subkind, f.render(n, f.topFrom(n), f.aggregateEnd(n)), "")
+	f.aggregateMembers(n, name)
+}
+
+func (f *source) aggregateEnd(n *ast.Node) int {
 	end := n.End()
 	if members := n.MemberList(); members != nil {
 		end = members.Pos()
@@ -271,7 +285,10 @@ func (f *source) aggregate(n *ast.Node) {
 			end--
 		}
 	}
-	f.named(n, n.Name(), "", definition.Type, subkind, f.render(n, f.topFrom(n), end), "")
+	return end
+}
+
+func (f *source) aggregateMembers(n *ast.Node, name string) {
 	for _, member := range n.Members() {
 		if !reparsed(member) {
 			f.member(member, name)
@@ -306,6 +323,7 @@ func (f *source) variables(stmt *ast.Node) {
 		if reparsed(n) {
 			continue
 		}
+		f.variableExport(n)
 		value := unwrap(n.Initializer())
 		if name := f.name(n.Name()); name != "" {
 			at := f.start(n.Name())

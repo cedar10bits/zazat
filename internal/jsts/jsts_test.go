@@ -395,3 +395,123 @@ func TestExtractorReuseAfterLargeFile(t *testing.T) {
 		t.Fatalf("reused extract: defs=%+v, err=%v; fresh: defs=%+v, err=%v", got, err, want, wantErr)
 	}
 }
+
+func TestCommonJSAssignments(t *testing.T) {
+	cases := []struct {
+		src  string
+		want []string
+	}{
+		{"exports.a = exports.b = () => 1", []string{"a", "b"}},
+		{"exports.a = exports.b = void 0; exports.__esModule = true", nil},
+		{"function top(){}; module.exports = exports = top", []string{"top"}},
+		{"exports.Color = Color = {}; var Color", []string{"Color"}},
+		{"var p = module.exports = function(){}; var q = exports.q = () => 1", []string{"p", "q"}},
+		{"var api = module.exports = { one(){}, two: 2 }", []string{"api", "one", "two"}},
+		{"let api = exports = module.exports = { one(){}, two: 2 }", []string{"api", "one", "two"}},
+		{"const api = module.exports = module.exports = { one(){}, two: 2 }", []string{"api", "one", "two"}},
+		{"var api = module.exports = { top, b: ident, c: 3 }; function top(){}; function ident(){}", []string{"api", "c", "top", "ident"}},
+		{"var api = exports.x = { one(){}, two: 2 }", []string{"api"}},
+		{"const p = module.exports = function named(){}; let q = exports.q = () => 1", []string{"p", "q"}},
+		{"exports['x'] = function(){}; Object.defineProperty(exports, 'x', {get(){}})", nil},
+		{"function x(){}; exports['alias'] = x", []string{"x"}},
+		{"function x(){}; module.exports = { \"alias\": x, \"hidden\": () => 1 }", []string{"x"}},
+		{"exports._ = class { method() {} }; exports.visible = 1", []string{"visible"}},
+		{"exports.default = (function(){}); exports.conditional = c ? f : g", []string{"default", "conditional"}},
+		{"module.exports = class { method() {} }", nil},
+		{"module.exports = { ['x']: 1, 'y': 2, ...other }", nil},
+		{"Foo.bar = Foo.bar || function(){}; config.debug = true; this.x = 1; Foo.x += 1", nil},
+		{"Foo.prototype.x = 1; window.onload = function(){}; ns.Foo.bar = class { run(){} }", []string{"Foo.x", "window.onload", "ns.Foo.bar", "ns.Foo.bar.run"}},
+		{"if (ready) exports.a = () => 1; exports.b = 2, exports.c = 3; (() => { exports.hidden = 1 })()", []string{"a", "b", "c"}},
+		{"exports.a = 1; exports.a = 2", []string{"a", "a"}},
+		{"module.exports = { alias: top }; function top() {}", []string{"top"}},
+		{"exports.x = /** @type {Function} */ (function() {})", []string{"x"}},
+		{"Foo['bar'] = function(){}", nil},
+		{"Foo.prototype = { bar }", []string{"Foo.bar"}},
+	}
+	for _, c := range cases {
+		t.Run(c.src, func(t *testing.T) {
+			defs, err := NewJavaScript().Extract("a.js", []byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, d := range defs {
+				got = append(got, d.QualifiedName())
+				if !d.Exported {
+					t.Errorf("not exported: %+v", d)
+				}
+				for _, part := range strings.Split(d.QualifiedName(), ".") {
+					if !strings.Contains(c.src, part) {
+						t.Errorf("name part %q absent from source", part)
+					}
+				}
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCommonJSVisibility(t *testing.T) {
+	src := "function x(){}; exports.x = function(){}; function y(){}; exports.alias = y"
+	defs, err := NewJavaScript().Extract("a.js", []byte(src))
+	if err != nil || len(defs) != 3 || defs[0].Exported || !defs[1].Exported || !defs[2].Exported {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+	for _, path := range []string{"a.ts", "a.cts"} {
+		defs, err := extractorFor(t, path).Extract(path, []byte("function top(){}; module.exports = top; exports.x = () => 1; Foo.bar = () => 1; Foo.prototype.x = 1"))
+		if err != nil || len(defs) != 1 || defs[0].Exported {
+			t.Errorf("%s: defs=%+v err=%v", path, defs, err)
+		}
+	}
+}
+
+func TestCommonJSGlobalValues(t *testing.T) {
+	src := "var undefined, NaN, Infinity; exports.u = undefined; module.exports.n = NaN; module.exports = { i: Infinity }"
+	defs, err := NewJavaScript().Extract("a.js", []byte(src))
+	if err != nil || len(defs) != 6 {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+	for i, name := range []string{"undefined", "NaN", "Infinity", "u", "n", "i"} {
+		d := defs[i]
+		if d.Name != name || d.Kind != definition.Variable || d.Exported != (i >= 3) {
+			t.Errorf("unexpected definition: %+v", d)
+		}
+	}
+}
+
+func TestCommonJSMissingContainerName(t *testing.T) {
+	defs, err := NewJavaScript().Extract("a.js", []byte("Foo..bar = function(){}"))
+	if !errors.Is(err, definition.ErrSyntax) || len(defs) != 0 {
+		t.Fatalf("defs=%+v err=%v", defs, err)
+	}
+}
+
+func TestCommonJSVariableObjectKinds(t *testing.T) {
+	for _, keyword := range []string{"var", "let", "const"} {
+		src := keyword + " api = module.exports = { one(){}, two: 2 }"
+		for _, path := range []string{"a.js", "a.ts", "a.cts"} {
+			defs, err := extractorFor(t, path).Extract(path, []byte(src))
+			kind := definition.Variable
+			if keyword == "const" {
+				kind = definition.Constant
+			}
+			js := path == "a.js"
+			wantCount := 1
+			if js {
+				wantCount = 3
+			}
+			if err != nil || len(defs) != wantCount {
+				t.Fatalf("%s %s: defs=%+v err=%v", path, keyword, defs, err)
+			}
+			if d := defs[0]; d.Name != "api" || d.Kind != kind || d.Subkind != keyword || d.Exported != js {
+				t.Errorf("%s %s: unexpected variable: %+v", path, keyword, d)
+			}
+			if js && (defs[1].Name != "one" || defs[1].Kind != definition.Function || !defs[1].Exported ||
+				defs[2].Name != "two" || defs[2].Kind != definition.Variable || !defs[2].Exported) {
+				t.Errorf("%s %s: unexpected members: %+v", path, keyword, defs[1:])
+			}
+		}
+	}
+}

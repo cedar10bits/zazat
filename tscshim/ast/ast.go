@@ -6,13 +6,18 @@ type Node = ast.Node
 type Diagnostic = ast.Diagnostic
 type SourceFile = ast.SourceFile
 type Kind = ast.Kind
+type JSDeclarationKind = ast.JSDeclarationKind
 
 const (
+	JSDeclarationKindExportsProperty  = ast.JSDeclarationKindExportsProperty
+	JSDeclarationKindModuleExports    = ast.JSDeclarationKindModuleExports
+	JSDeclarationKindProperty         = ast.JSDeclarationKindProperty
 	KindAccessorKeyword               = ast.KindAccessorKeyword
 	KindArrayBindingPattern           = ast.KindArrayBindingPattern
 	KindArrowFunction                 = ast.KindArrowFunction
 	KindAsExpression                  = ast.KindAsExpression
 	KindBigIntLiteral                 = ast.KindBigIntLiteral
+	KindBinaryExpression              = ast.KindBinaryExpression
 	KindBindingElement                = ast.KindBindingElement
 	KindClassDeclaration              = ast.KindClassDeclaration
 	KindClassExpression               = ast.KindClassExpression
@@ -24,6 +29,7 @@ const (
 	KindEndOfFile                     = ast.KindEndOfFile
 	KindEnumDeclaration               = ast.KindEnumDeclaration
 	KindEnumMember                    = ast.KindEnumMember
+	KindEqualsToken                   = ast.KindEqualsToken
 	KindExportAssignment              = ast.KindExportAssignment
 	KindExportDeclaration             = ast.KindExportDeclaration
 	KindExportKeyword                 = ast.KindExportKeyword
@@ -43,11 +49,15 @@ const (
 	KindNullKeyword                   = ast.KindNullKeyword
 	KindNumericLiteral                = ast.KindNumericLiteral
 	KindObjectBindingPattern          = ast.KindObjectBindingPattern
+	KindObjectLiteralExpression       = ast.KindObjectLiteralExpression
 	KindOverrideKeyword               = ast.KindOverrideKeyword
+	KindParenthesizedExpression       = ast.KindParenthesizedExpression
 	KindPlusToken                     = ast.KindPlusToken
 	KindPrefixUnaryExpression         = ast.KindPrefixUnaryExpression
 	KindPrivateIdentifier             = ast.KindPrivateIdentifier
 	KindPrivateKeyword                = ast.KindPrivateKeyword
+	KindPropertyAccessExpression      = ast.KindPropertyAccessExpression
+	KindPropertyAssignment            = ast.KindPropertyAssignment
 	KindPropertyDeclaration           = ast.KindPropertyDeclaration
 	KindPropertySignature             = ast.KindPropertySignature
 	KindProtectedKeyword              = ast.KindProtectedKeyword
@@ -56,6 +66,7 @@ const (
 	KindRegularExpressionLiteral      = ast.KindRegularExpressionLiteral
 	KindSatisfiesExpression           = ast.KindSatisfiesExpression
 	KindSetAccessor                   = ast.KindSetAccessor
+	KindShorthandPropertyAssignment   = ast.KindShorthandPropertyAssignment
 	KindStringLiteral                 = ast.KindStringLiteral
 	KindTemplateExpression            = ast.KindTemplateExpression
 	KindTemplateLiteralType           = ast.KindTemplateLiteralType
@@ -72,3 +83,9 @@ const (
 	NodeFlagsReparsed                 = ast.NodeFlagsReparsed
 	NodeFlagsUsing                    = ast.NodeFlagsUsing
 )
+
+func GetAssignmentDeclarationKind(n *Node) JSDeclarationKind {
+	return ast.GetAssignmentDeclarationKind(n)
+}
+func IsPrototypeAccess(n *Node) bool { return ast.IsPrototypeAccess(n) }
+func IsVoidZero(n *Node) bool        { return ast.IsVoidZero(n) }

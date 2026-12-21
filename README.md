@@ -59,6 +59,8 @@ By default the output is one definition per line: `path:start-end  [container] s
 - `--max-depth N` limits the walk depth; 1 lists direct children only.
 - Local definitions inside function bodies are not printed, because they cannot be
   referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
+- JavaScript CommonJS export assignments, prototype members, and function or class
+  assignments to named properties are shown as definitions.
 - The text output-size limit is 16000 bytes. A notice on stderr gives the `--skip N`
   that continues it. `--limit N` caps the number of definitions. `--no-limit` removes
   the output-size limit and the per-definition cap on `--grep` matches.
@@ -76,8 +78,8 @@ By default the output is one definition per line: `path:start-end  [container] s
   `javascript` (`js`), `markdown` (`md`).
 - `--exported` keeps only exported definitions and `--unexported` only the rest.
   Combining them exits with status 2.
-- For visibility, JS/TS `protected` counts as not exported, CommonJS `module.exports`
-  does not mark top-level definitions as exported, Markdown headings are always
+- For visibility, JS/TS `protected` counts as not exported, CommonJS export assignments
+  mark referenced top-level definitions as exported, Markdown headings are always
   exported, and a recognized Python `__all__` decides module-level visibility.
 
 ## Find by name

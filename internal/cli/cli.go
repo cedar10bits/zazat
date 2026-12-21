@@ -64,9 +64,9 @@ Filters:
   -w, --word-regexp      match --name, -Q, --sig and --grep patterns only at word boundaries
       --exported         only exported definitions
       --unexported       only definitions that are not exported (with --exported: exit 2)
-                         JS/TS protected counts as not exported; CommonJS module.exports is not used,
-                         so CommonJS top-level definitions all match; Markdown headings never match;
-                         Python __all__ decides module-level visibility
+                         JS/TS protected counts as not exported; CommonJS export assignments
+                         mark referenced top-level definitions as exported; Markdown headings never
+                         match; Python __all__ decides module-level visibility
       --lang LIST        filter by language, comma-separated: ` + languageNames() + `
 
 Walk:

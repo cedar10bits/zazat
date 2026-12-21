@@ -339,7 +339,7 @@ func TestUnexportedVisibility(t *testing.T) {
 		"c.cjs": "function top() {}\nmodule.exports = top\n",
 	})
 	out, _, code := run(t, root, "--unexported", "--no-signature")
-	if code != 0 || !strings.Contains(out, "a.py:3  function  hidden") || strings.Contains(out, "pub") || strings.Contains(out, "b.md") || !strings.Contains(out, "c.cjs:1  function  top") {
+	if code != 0 || !strings.Contains(out, "a.py:3  function  hidden") || strings.Contains(out, "pub") || strings.Contains(out, "b.md") || strings.Contains(out, "c.cjs:1  function  top") {
 		t.Errorf("code=%d out=%q", code, out)
 	}
 }
@@ -399,6 +399,37 @@ func TestRepeatedSingleFilters(t *testing.T) {
 		}
 		if code != 2 || stderr != "zazat: "+flag+" cannot be repeated\n" {
 			t.Errorf("%v: %d %q", args, code, stderr)
+		}
+	}
+}
+
+func TestCommonJSFilters(t *testing.T) {
+	root := project(t, map[string]string{"a.cjs": "function top() {}\nfunction hidden() {}\nmodule.exports = top\nexports.add = function() {\n  return marker;\n};\nFoo.prototype.run = function() {};\nFoo.prototype.state = 1;\n"})
+	cases := []struct {
+		args         []string
+		want, absent []string
+	}{
+		{[]string{"--exported"}, []string{"top", "exports.add", "Foo.prototype.run"}, []string{"hidden"}},
+		{[]string{"--unexported"}, []string{"hidden"}, []string{"top", "exports.add"}},
+		{[]string{"--in", "Foo"}, []string{"Foo.prototype.run", "Foo.prototype.state"}, []string{"top", "exports.add"}},
+		{[]string{"-Q", "^Foo\\.run$"}, []string{"Foo.prototype.run"}, []string{"state", "top"}},
+		{[]string{"a.cjs:5"}, []string{"exports.add"}, []string{"top", "Foo.prototype.run"}},
+		{[]string{"--grep", "marker"}, []string{"exports.add", "marker"}, []string{"top", "Foo.prototype.run"}},
+	}
+	for _, c := range cases {
+		out, stderr, code := run(t, root, c.args...)
+		if code != 0 {
+			t.Errorf("%v: code=%d stderr=%s", c.args, code, stderr)
+		}
+		for _, s := range c.want {
+			if !strings.Contains(out, s) {
+				t.Errorf("%v: missing %q in %q", c.args, s, out)
+			}
+		}
+		for _, s := range c.absent {
+			if strings.Contains(out, s) {
+				t.Errorf("%v: unexpected %q in %q", c.args, s, out)
+			}
 		}
 	}
 }
