@@ -1,0 +1,125 @@
+name: upstream
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+
+  tsgo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: update tsgo
+        run: |
+          module=github.com/microsoft/TypeScript/tsc
+          cd tscshim
+          go get "$module@latest"
+          go mod tidy
+          v=$(go list -m -f '{{.Version}}' "$module")
+          cd ..
+          go get "$module@$v"
+          go mod tidy
+      - run: go vet ./...
+      - run: go test ./...
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tsgo-modules
+          path: |
+            go.mod
+            go.sum
+            tscshim/go.mod
+            tscshim/go.sum
+          if-no-files-found: error
+          retention-days: 1
+
+  tsgo-pr:
+    needs: tsgo
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tsgo-modules
+          path: .
+      - run: scripts/tsgo-pr.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  python-grammar:
+    runs-on: ubuntu-latest
+    env:
+      CPYTHON_GRAMMAR_REVIEWED: c76d734c1dbcce724cb570a541688406c28ad347
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: check CPython grammar changes
+        run: |
+          commits=$(gh api 'repos/python/cpython/commits?sha=main&path=Grammar&per_page=100')
+          if [[ $(jq -r '.[0].sha' <<< "$commits") == "$CPYTHON_GRAMMAR_REVIEWED" ]]; then
+            exit 0
+          fi
+          jq -r --arg reviewed "$CPYTHON_GRAMMAR_REVIEWED" '(map(.sha) | index($reviewed)) as $i | .[:($i // length)][] | "\(.sha[:12]) \(.commit.message | split("\n")[0]) \(.html_url)"' <<< "$commits"
+          echo "::error::CPython Grammar changed. Review the changes and update CPYTHON_GRAMMAR_REVIEWED in upstream.yml."
+          exit 1
+
+  python-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+      - run: go build -o zazat .
+      - uses: actions/checkout@v7
+        with:
+          repository: python/cpython
+          ref: main
+          path: cpython
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Lib/test/test_grammar.py
+            /Lib/test/test_syntax.py
+            /Lib/test/test_type_params.py
+            /Lib/test/test_fstring.py
+            /Lib/test/test_tstring.py
+            /Lib/test/test_lazy_import/
+      - name: check CPython syntax fixtures
+        run: |
+          ./zazat cpython/Lib/test/test_{grammar,syntax,type_params,fstring,tstring}.py cpython/Lib/test/test_lazy_import --no-limit >/dev/null 2>err
+          cat err
+          if grep -q 'warning: syntax errors' err; then
+            echo "::error::CPython syntax fixtures produced syntax errors."
+            exit 1
+          fi

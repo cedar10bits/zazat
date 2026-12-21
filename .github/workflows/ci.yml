@@ -33,3 +33,6 @@ jobs:
       - name: third-party licenses script
         if: runner.os != 'Windows'
         run: scripts/tests/third-party-licenses-test.sh
+      - name: tsgo PR script
+        if: runner.os != 'Windows'
+        run: scripts/tests/tsgo-pr-test.sh
