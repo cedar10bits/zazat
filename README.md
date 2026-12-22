@@ -3,8 +3,11 @@
 zazat lists and searches source code definitions (functions, methods, types, fields,
 constants, variables) and Markdown headings across directories. Coding agents and
 people can find a definition and read only the range they need, reducing tool calls
-and the amount of text read. Supported languages: Go, Python, TypeScript, JavaScript,
-Markdown.
+and the amount of text read.
+
+Supported languages: Go, Python, TypeScript and Markdown. JavaScript is also supported
+through the TypeScript parser, including common CommonJS patterns; definitions inside
+an IIFE or UMD wrapper are not printed.
 
 Inspired by [zat](https://github.com/bglgwyng/zat), a code outline viewer for LLM
 coding agents. zazat is a separate Go program with its own parsers.
@@ -58,7 +61,7 @@ By default the output is one definition per line: `path:start-end  [container] s
   specified file is read.
 - `--max-depth N` limits the walk depth; 1 lists direct children only.
 - Local definitions inside function bodies are not printed, because they cannot be
-  referenced by name from outside. A JS file wrapped entirely in an IIFE prints nothing.
+  referenced by name from outside.
 - JavaScript CommonJS export assignments, prototype members, and function or class
   assignments to named properties are shown as definitions.
 - The text output-size limit is 16000 bytes. A notice on stderr gives the `--skip N`
