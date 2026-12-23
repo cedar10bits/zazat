@@ -31,7 +31,13 @@ zazat main.go --grep Getwd
 
 ## Install
 
-Download the archive for your OS and CPU from
+On macOS or Linux, install with [Homebrew](https://brew.sh).
+
+```sh
+brew install cedar10bits/tap/zazat
+```
+
+Alternatively, download the archive for your OS and CPU from
 [GitHub Releases](https://github.com/cedar10bits/zazat/releases), extract it,
 and put `zazat` somewhere on your PATH.
 
