@@ -2,7 +2,7 @@ module github.com/microsoft/TypeScript/tsc/shim
 
 go 1.27
 
-require github.com/microsoft/TypeScript/tsc v0.0.0-20261218193212-fa381208a351
+require github.com/microsoft/TypeScript/tsc v0.0.0-20261223153937-89f33179f436
 
 require (
 	github.com/klauspost/compress v1.20.5 // indirect
